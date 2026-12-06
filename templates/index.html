@@ -211,6 +211,17 @@
   .ficon{color:var(--c,var(--dim))}
   .ficon b{color:var(--c,var(--accent))}
 
+  /* Previews switch */
+  .card-h.pv{border-bottom:0}
+  .sw{position:relative;display:inline-block;width:44px;height:26px;flex:none}
+  .sw input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}
+  .sw .knob{position:absolute;inset:0;border-radius:99px;background:var(--line);transition:background .15s}
+  .sw .knob::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--panel);box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .15s}
+  .sw input:checked+.knob{background:var(--accent)}
+  .sw input:checked+.knob::after{transform:translateX(18px)}
+  .sw input:focus-visible+.knob{outline:2px solid var(--accent);outline-offset:2px}
+  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
   /* Preview: previous / next */
   .nv{border:0;background:none;color:var(--dim);border-radius:8px;padding:6px;line-height:0}
   .nv:hover:not(:disabled){color:var(--accent);background:var(--accent-soft)}
@@ -264,6 +275,14 @@
           <button class="btn" id="cancel" hidden>Cancel</button>
           <button class="btn primary" id="upload">Upload</button>
         </div>
+      </div>
+    </section>
+
+    <!-- Preview setting -->
+    <section class="card">
+      <div class="card-h pv">
+        <div><h2>Previews</h2><small id="pvNote"></small></div>
+        <label class="sw"><input type="checkbox" id="pvToggle" role="switch"><span class="knob"></span><span class="sr">Enable previews</span></label>
       </div>
     </section>
 
@@ -524,6 +543,8 @@ let q = '', selecting = false;
 const selected = new Set();
 let viewMode = 'list', gridPath = '';
 try { viewMode = localStorage.getItem('view') === 'grid' ? 'grid' : 'list'; } catch {}
+let previewsOn = false; // off by default: only icons, no data used for previews
+try { previewsOn = localStorage.getItem('previews') === '1'; } catch {}
 const when = s => new Date(s * 1000).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'});
 const day = s => new Date(s * 1000).toLocaleDateString(undefined, {dateStyle: 'medium'});
 const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -607,7 +628,7 @@ function fileIcon(name){ // generic file icon with its extension (TAR, PDF, ZIP.
 function tile(n){
   const p = n.path, dir = n.type === 'dir', pk = selected.has(p) ? ' picked' : '';
   const kind = dir ? '' : kindOf(p.split('.').pop().toLowerCase());
-  const th = dir ? ICON.folder : (kind === 'img' || kind === 'pdf' || kind === 'vid')
+  const th = dir ? ICON.folder : previewsOn && (kind === 'img' || kind === 'pdf' || kind === 'vid')
     ? `<img loading="lazy" decoding="async" src="/thumb/${enc(p)}" alt="" data-n="${esc(n.name)}" onerror="this.parentNode.innerHTML=fileIcon(this.dataset.n)">` + (kind === 'vid' ? '<span class="play"></span>' : '')
     : fileIcon(n.name);
   const attrs = dir ? `data-open="${esc(p)}"` : `data-view="${esc(p)}" data-size="${n.size}"`;
@@ -756,7 +777,7 @@ function navFiles(p){ // the files you can step through from the one just opened
 }
 function navStep(d){ const f = navList[navIdx + d]; if (f) openView(f.path, f.size, true); }
 
-async function openView(p, size, keep){
+async function openView(p, size, keep, force){
   if (!keep) navList = navFiles(p);
   navIdx = navList.findIndex(f => f.path === p);
   $('vPrev').hidden = $('vNext').hidden = navList.length < 2;
@@ -768,7 +789,10 @@ async function openView(p, size, keep){
   $('vTitle').textContent = '/' + p; $('vDl').href = '/download/' + enc;
   const kind = kindOf(p.split('.').pop().toLowerCase());
   body.innerHTML = '';
-  if (isArchive(p)) await showArchive(enc, body);
+  if (!previewsOn && !force) {
+    body.innerHTML = `<div class="nop"><strong>Previews are off</strong><br>Nothing was loaded for this file, which saves data.<br><button class="btn" id="vLoad">Load this preview</button> <a class="btn primary" href="/download/${enc}">Download</a></div>`;
+    $('vLoad').onclick = () => openView(p, size, true, true);
+  } else if (isArchive(p)) await showArchive(enc, body);
   else if (kind === 'img') body.innerHTML = `<img src="${url}" alt="${esc(p)}">`;
   else if (kind === 'vid') body.innerHTML = `<video src="${url}" controls autoplay></video>`;
   else if (kind === 'aud') body.innerHTML = `<audio src="${url}" controls style="width:80%"></audio>`;
@@ -855,7 +879,7 @@ function hpShow(el){
   const p = el.dataset.tip, n = findNode(p), h = $('hp'); if (!n) return;
   const i = p.lastIndexOf('/'), parent = '/' + (i > -1 ? p.slice(0, i + 1) : '');
   const kind = n.type === 'dir' ? '' : kindOf(p.split('.').pop().toLowerCase());
-  const prev = viewMode === 'grid' && (kind === 'img' || kind === 'pdf' || kind === 'vid')
+  const prev = previewsOn && viewMode === 'grid' && (kind === 'img' || kind === 'pdf' || kind === 'vid')
     ? `<img class="hp-img" src="/thumb/${enc(p)}" alt="" onerror="this.remove()">` : '';
   const meta = (n.type === 'dir' ? plural(n.files, 'file') + ' · ' + fmt(n.size) : fmt(n.size)) + ' · ' + when(n.mtime);
   h.innerHTML = prev + `<div class="hp-name">${esc(n.name)}</div><div class="hp-path">${esc(parent)}</div><div class="hp-meta">${meta}</div>`;
@@ -892,6 +916,16 @@ function setView(m){
 $('vList').onclick = () => setView('list');
 $('vGrid').onclick = () => setView('grid');
 
+function setPreviews(on){
+  previewsOn = on;
+  try { localStorage.setItem('previews', on ? '1' : '0'); } catch {}
+  $('pvToggle').checked = on;
+  $('pvNote').textContent = on ? 'On · thumbnails and previews load as you browse, which uses more data.' : 'Off · only file icons are shown and nothing is loaded for previews, which saves data.';
+  render();
+}
+$('pvToggle').onchange = e => setPreviews(e.target.checked);
+
+setPreviews(previewsOn);
 setView(viewMode);
 renderStaged(); loadTree();
 </script>
