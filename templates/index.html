@@ -517,6 +517,13 @@ const hl = name => {
   const i = q ? name.toLowerCase().indexOf(q) : -1;
   return i < 0 ? esc(name) : esc(name.slice(0, i)) + '<mark>' + esc(name.slice(i, i + q.length)) + '</mark>' + esc(name.slice(i + q.length));
 };
+function midCut(name, max){ // very long names: keep the start and the end (with the extension), cut the middle
+  if (name.length <= max) return name;
+  const i = name.lastIndexOf('.'), extLen = i > 0 && name.length - i <= 8 ? name.length - i : 0;
+  const tail = extLen + 6, head = Math.max(max - tail - 1, 6);
+  return name.slice(0, head) + '…' + name.slice(-tail);
+}
+const shown = (name, max) => q ? hl(name) : esc(midCut(name, max)); // while searching, show the full name so the match is visible
 function findNode(path){
   let list = treeData, node = null;
   for (const part of path.split('/')) { node = (list || []).find(n => n.name === part); if (!node) return null; list = node.children; }
@@ -542,9 +549,9 @@ function renderNodes(nodes, base){
   return '<ul>' + nodes.map(n => {
     const p = base + n.name, pk = selected.has(p) ? ' picked' : '';
     if (n.type === 'dir') {
-      return `<li><details${q ? ' open' : ''}><summary><div class="node${pk}">${chk(p)}${ICON.chev}${ICON.folder}<span class="label multi" title="/${esc(p)}"><span class="nm">${hl(n.name)}</span><span class="sub">${plural(n.files, 'file')} · ${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act" data-zip="${esc(p)}" title="Download as ZIP" aria-label="Download /${esc(p)} as ZIP">${ICON.dl}</button><button class="act danger" data-del="${esc(p)}" title="Delete folder" aria-label="Delete folder /${esc(p)}">${ICON.trash}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
+      return `<li><details${q ? ' open' : ''}><summary><div class="node${pk}">${chk(p)}${ICON.chev}${ICON.folder}<span class="label multi" title="/${esc(p)}"><span class="nm">${shown(n.name, 40)}</span><span class="sub">${plural(n.files, 'file')} · ${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act" data-zip="${esc(p)}" title="Download as ZIP" aria-label="Download /${esc(p)} as ZIP">${ICON.dl}</button><button class="act danger" data-del="${esc(p)}" title="Delete folder" aria-label="Delete folder /${esc(p)}">${ICON.trash}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
     }
-    return `<li><div class="node leaf${pk}" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" aria-label="Preview ${esc(n.name)}">${chk(p)}${ICON.file}<span class="label multi" title="/${esc(p)}"><span class="nm">${hl(n.name)}</span><span class="sub">${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a><button class="act danger" data-del="${esc(p)}" title="Delete file" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></li>`;
+    return `<li><div class="node leaf${pk}" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" aria-label="Preview ${esc(n.name)}">${chk(p)}${ICON.file}<span class="label multi" title="/${esc(p)}"><span class="nm">${shown(n.name, 40)}</span><span class="sub">${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a><button class="act danger" data-del="${esc(p)}" title="Delete file" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></li>`;
   }).join('') + '</ul>';
 }
 
@@ -574,7 +581,7 @@ function tile(n){
   const acts = dir
     ? `<button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act" data-zip="${esc(p)}" title="Download as ZIP" aria-label="Download /${esc(p)} as ZIP">${ICON.dl}</button>`
     : `<a class="dl" href="${href(p)}" title="Download" aria-label="Download ${esc(n.name)}">${ICON.dl}</a>`;
-  return `<div class="tile${pk}" ${attrs} tabindex="0" role="button" title="/${esc(p)}" aria-label="${dir ? 'Open folder' : 'Preview'} ${esc(n.name)}">${chk(p)}<div class="th">${th}</div><div class="tcap"><div class="n">${hl(n.name)}</div><div class="s">${dir ? plural(n.files, 'file') : fmt(n.size)} · ${day(n.mtime)}</div></div><div class="tacts">${acts}<button class="act danger" data-del="${esc(p)}" title="Delete" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></div>`;
+  return `<div class="tile${pk}" ${attrs} tabindex="0" role="button" title="/${esc(p)}" aria-label="${dir ? 'Open folder' : 'Preview'} ${esc(n.name)}">${chk(p)}<div class="th">${th}</div><div class="tcap"><div class="n">${shown(n.name, 28)}</div><div class="s">${dir ? plural(n.files, 'file') : fmt(n.size)} · ${day(n.mtime)}</div></div><div class="tacts">${acts}<button class="act danger" data-del="${esc(p)}" title="Delete" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></div>`;
 }
 function gridHtml(){
   const items = gridItems();
