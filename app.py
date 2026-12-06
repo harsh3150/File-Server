@@ -1,3 +1,4 @@
+import hashlib
 import mimetypes
 import os
 import re
@@ -8,12 +9,14 @@ from flask import Flask, request, jsonify, render_template, send_file, send_from
 
 app = Flask(__name__)
 UPLOAD_FOLDER = os.path.abspath("uploads")
+THUMB_FOLDER = os.path.abspath("thumbs")  # outside uploads/ so it never shows in the tree
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 # Folder uploads can contain thousands of parts; lift Werkzeug's default limits
 app.config["MAX_FORM_PARTS"] = 100_000
 app.config["MAX_FORM_MEMORY_SIZE"] = None
 
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(THUMB_FOLDER, exist_ok=True)
 
 
 def clean_path(raw):
@@ -34,9 +37,10 @@ def build_tree(base):
         entries = sorted(it, key=lambda e: (not e.is_dir(), e.name.lower()))
     for e in entries:
         if e.is_dir():
-            nodes.append({"name": e.name, "type": "dir", "children": build_tree(e.path)})
+            nodes.append({"name": e.name, "type": "dir", "mtime": int(e.stat().st_mtime), "children": build_tree(e.path)})
         else:
-            nodes.append({"name": e.name, "type": "file", "size": e.stat().st_size})
+            st = e.stat()
+            nodes.append({"name": e.name, "type": "file", "size": st.st_size, "mtime": int(st.st_mtime)})
     return nodes
 
 
@@ -158,6 +162,31 @@ def view(filepath):
     if mt != "application/pdf":
         resp.headers["Content-Security-Policy"] = "sandbox"
     return resp
+
+
+@app.route("/thumb/<path:filepath>")
+def thumb(filepath):
+    """Small cached JPEG for the grid view, so a folder of 20 MB photos doesn't load at full size.
+    Needs Pillow (pip install pillow); without it, or for formats it can't decode, the original is served."""
+    full = clean_path(filepath)
+    if not full or not os.path.isfile(full):
+        return jsonify(error="Not found."), 404
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:
+        return view(filepath)
+    st = os.stat(full)
+    key = hashlib.sha1(f"{full}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest()
+    out = os.path.join(THUMB_FOLDER, key + ".jpg")
+    if not os.path.exists(out):
+        try:
+            with Image.open(full) as im:
+                im = ImageOps.exif_transpose(im)
+                im.thumbnail((360, 360))
+                im.convert("RGB").save(out, "JPEG", quality=80)
+        except Exception:
+            return view(filepath)
+    return send_file(out, mimetype="image/jpeg", max_age=86400)
 
 
 @app.route("/download/<path:filepath>")

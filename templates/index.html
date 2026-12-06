@@ -66,7 +66,7 @@
   .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
 
   /* Tree */
-  .tools{display:flex;gap:4px}
+  .tools{display:flex;gap:4px;align-items:center}
   .tree{padding:10px 12px 14px;font-size:14.5px;min-height:120px}
   .tree ul{list-style:none;margin:0;padding-left:18px;border-left:1px solid var(--line);margin-left:11px}
   .tree>ul{border:0;margin:0;padding:0}
@@ -157,6 +157,42 @@
   .stats b{color:var(--ink)}
   .stats .cur{display:block;margin-top:2px;font:12px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+  /* View toggle */
+  .vt{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:10px;margin-right:6px}
+  .vt button{border:0;background:none;color:var(--dim);padding:5px 8px;border-radius:8px;line-height:0}
+  .vt button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent)}
+
+  /* List columns: size + modified */
+  .node .count{flex:none;min-width:96px;text-align:right}
+  .node .mod{flex:none;width:150px;text-align:right;color:var(--dim);font-size:12.5px;font-variant-numeric:tabular-nums}
+  @media(max-width:600px){.node .mod{display:none}}
+
+  /* Grid view */
+  .crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:2px 4px 12px;font-size:13.5px}
+  .crumbs button{border:0;background:none;color:var(--accent);padding:2px 6px;border-radius:6px;font-weight:600}
+  .crumbs button:hover{background:var(--hover)}
+  .crumbs span{color:var(--dim)}
+  .gview{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px}
+  .tile{position:relative;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel);cursor:pointer}
+  .tile:hover{border-color:var(--dim)}
+  .tile.picked{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+  .th{aspect-ratio:1;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--dim)}
+  .th img{width:100%;height:100%;object-fit:cover}
+  .th .ic{width:44px;height:44px}
+  .ficon{position:relative;width:64px;height:72px;display:flex;align-items:center;justify-content:center}
+  .th .ficon .ic{width:64px;height:72px;stroke-width:1.2}
+  .ficon b{position:absolute;left:0;right:0;bottom:16px;text-align:center;font:700 12px var(--mono);letter-spacing:.02em;color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px}
+  .tcap{padding:8px 10px;min-width:0}
+  .tcap .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500;font-size:13px}
+  .tcap .s{color:var(--dim);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tile .chk{position:absolute;top:8px;left:8px;z-index:2;width:18px;height:18px}
+  .tile .tacts{position:absolute;top:6px;right:6px;display:flex;gap:2px;border-radius:8px;opacity:0;transition:opacity .15s;background:color-mix(in srgb,var(--panel) 88%,transparent)}
+  .tile:hover .tacts,.tile:focus-within .tacts{opacity:1}
+  @media(hover:none){.tile .tacts{opacity:1}}
+  .tile .act,.tile a.dl{color:var(--dim);line-height:0;padding:5px;border:0;background:none;border-radius:8px;cursor:pointer}
+  .tile .act:hover,.tile a.dl:hover{color:var(--accent);background:var(--accent-soft)}
+  .tile .act.danger:hover{color:var(--danger);background:var(--hover)}
 </style>
 </head>
 <body>
@@ -206,6 +242,10 @@
       <div class="card-h">
         <div><h2>Stored files</h2><small id="summary"></small></div>
         <div class="tools">
+          <div class="vt" role="group" aria-label="View">
+            <button id="vList" aria-pressed="true" title="List view" aria-label="List view"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg></button>
+            <button id="vGrid" aria-pressed="false" title="Grid view" aria-label="Grid view"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/></svg></button>
+          </div>
           <button class="btn ghost" id="selToggle" aria-pressed="false">Select</button>
           <button class="btn ghost" id="selAll" hidden>Select all</button>
           <button class="btn ghost" id="expandAll">Expand all</button>
@@ -448,6 +488,12 @@ async function startRun(items, mode){
 /* ---------- Server tree: search, selection, ZIP ---------- */
 let q = '', selecting = false;
 const selected = new Set();
+let viewMode = 'list', gridPath = '';
+try { viewMode = localStorage.getItem('view') === 'grid' ? 'grid' : 'list'; } catch {}
+const when = s => new Date(s * 1000).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+const day = s => new Date(s * 1000).toLocaleDateString(undefined, {dateStyle: 'medium'});
+const enc = p => p.split('/').map(encodeURIComponent).join('/');
+
 function stats(nodes){
   let files = 0, size = 0;
   for (const n of nodes) {
@@ -487,10 +533,49 @@ function renderNodes(nodes, base){
   return '<ul>' + nodes.map(n => {
     const p = base + n.name, pk = selected.has(p) ? ' picked' : '';
     if (n.type === 'dir') {
-      return `<li><details${q ? ' open' : ''}><summary><div class="node${pk}">${chk(p)}${ICON.chev}${ICON.folder}<span class="label" title="/${esc(p)}">${hl(n.name)}</span><span class="count">${plural(n.files, 'file')} · ${fmt(n.size)}</span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act" data-zip="${esc(p)}" title="Download as ZIP" aria-label="Download /${esc(p)} as ZIP">${ICON.dl}</button><button class="act danger" data-del="${esc(p)}" title="Delete folder" aria-label="Delete folder /${esc(p)}">${ICON.trash}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
+      return `<li><details${q ? ' open' : ''}><summary><div class="node${pk}">${chk(p)}${ICON.chev}${ICON.folder}<span class="label" title="/${esc(p)}">${hl(n.name)}</span><span class="count">${plural(n.files, 'file')} · ${fmt(n.size)}</span><span class="mod">${when(n.mtime)}</span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act" data-zip="${esc(p)}" title="Download as ZIP" aria-label="Download /${esc(p)} as ZIP">${ICON.dl}</button><button class="act danger" data-del="${esc(p)}" title="Delete folder" aria-label="Delete folder /${esc(p)}">${ICON.trash}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
     }
-    return `<li><div class="node leaf${pk}" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" aria-label="Preview ${esc(n.name)}">${chk(p)}${ICON.file}<span class="label" title="/${esc(p)}">${hl(n.name)}</span><span class="count">${fmt(n.size)}</span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a><button class="act danger" data-del="${esc(p)}" title="Delete file" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></li>`;
+    return `<li><div class="node leaf${pk}" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" aria-label="Preview ${esc(n.name)}">${chk(p)}${ICON.file}<span class="label" title="/${esc(p)}">${hl(n.name)}</span><span class="count">${fmt(n.size)}</span><span class="mod">${when(n.mtime)}</span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a><button class="act danger" data-del="${esc(p)}" title="Delete file" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></li>`;
   }).join('') + '</ul>';
+}
+
+/* ---------- Grid view ---------- */
+function gridItems(){
+  if (!q && gridPath && findNode(gridPath)?.type !== 'dir') gridPath = ''; // folder was deleted
+  const out = [];
+  if (q) { // search spans every folder
+    (function walk(ns, base){ for (const n of ns) { const p = base + n.name; if (n.name.toLowerCase().includes(q)) out.push({...n, path: p}); if (n.children) walk(n.children, p + '/'); } })(treeData, '');
+  } else {
+    const list = gridPath ? findNode(gridPath).children : treeData;
+    for (const n of list) out.push({...n, path: (gridPath ? gridPath + '/' : '') + n.name});
+  }
+  return out;
+}
+function fileIcon(name){ // generic file icon with its extension (TAR, PDF, ZIP...) on it
+  const i = name.lastIndexOf('.'), ext = i > 0 && i < name.length - 1 ? name.slice(i + 1).toUpperCase().slice(0, 5) : 'FILE';
+  return `<div class="ficon">${ICON.file}<b>${esc(ext)}</b></div>`;
+}
+function tile(n){
+  const p = n.path, dir = n.type === 'dir', pk = selected.has(p) ? ' picked' : '';
+  const isImg = !dir && kindOf(p.split('.').pop().toLowerCase()) === 'img';
+  const th = dir ? ICON.folder : isImg
+    ? `<img loading="lazy" decoding="async" src="/thumb/${enc(p)}" alt="" data-n="${esc(n.name)}" onerror="this.parentNode.innerHTML=fileIcon(this.dataset.n)">`
+    : fileIcon(n.name);
+  const attrs = dir ? `data-open="${esc(p)}"` : `data-view="${esc(p)}" data-size="${n.size}"`;
+  const acts = dir
+    ? `<button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act" data-zip="${esc(p)}" title="Download as ZIP" aria-label="Download /${esc(p)} as ZIP">${ICON.dl}</button>`
+    : `<a class="dl" href="${href(p)}" title="Download" aria-label="Download ${esc(n.name)}">${ICON.dl}</a>`;
+  return `<div class="tile${pk}" ${attrs} tabindex="0" role="button" title="/${esc(p)}" aria-label="${dir ? 'Open folder' : 'Preview'} ${esc(n.name)}">${chk(p)}<div class="th">${th}</div><div class="tcap"><div class="n">${hl(n.name)}</div><div class="s">${dir ? plural(n.files, 'file') : fmt(n.size)} · ${day(n.mtime)}</div></div><div class="tacts">${acts}<button class="act danger" data-del="${esc(p)}" title="Delete" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></div>`;
+}
+function gridHtml(){
+  const items = gridItems();
+  let crumbs = '';
+  if (!q) {
+    const parts = gridPath ? gridPath.split('/') : [];
+    crumbs = '<nav class="crumbs" aria-label="Folder path"><button data-nav="">/</button>' +
+      parts.map((s, i) => `<span>›</span><button data-nav="${esc(parts.slice(0, i + 1).join('/'))}">${esc(s)}</button>`).join('') + '</nav>';
+  }
+  return crumbs + (items.length ? `<div class="gview">${items.map(tile).join('')}</div>` : '<div class="empty">Empty folder</div>');
 }
 
 function updateBulk(){
@@ -503,6 +588,7 @@ function render(){
   updateBulk();
   if (!treeData.length) { $('tree').innerHTML = '<div class="empty">Nothing here yet. Upload a file or folder to get started.</div>'; return; }
   if (!nodes.length) { $('tree').innerHTML = `<div class="empty">No files or folders match “${esc(q)}”.</div>`; return; }
+  if (viewMode === 'grid') { $('tree').innerHTML = gridHtml(); return; }
   $('tree').innerHTML = `<details open><summary><div class="node">${ICON.chev}${ICON.folder}<span class="label"><b>/</b></span><span class="count">root</span></div></summary>${renderNodes(nodes, '')}</details>`;
 }
 async function loadTree(){
@@ -525,7 +611,7 @@ document.addEventListener('keydown', e => {
 $('tree').addEventListener('change', e => {
   const c = e.target.closest('.chk'); if (!c) return;
   c.checked ? selected.add(c.dataset.sel) : selected.delete(c.dataset.sel);
-  c.closest('.node').classList.toggle('picked', c.checked); updateBulk();
+  c.closest('.node, .tile').classList.toggle('picked', c.checked); updateBulk();
 });
 function setSelecting(on){
   selecting = on;
@@ -537,7 +623,11 @@ function setSelecting(on){
   render();
 }
 $('selToggle').onclick = () => setSelecting(!selecting);
-$('selAll').onclick = () => { const out = []; collect(q ? filt(treeData) : treeData, '', out); out.forEach(p => selected.add(p)); render(); };
+$('selAll').onclick = () => {
+  if (viewMode === 'grid') gridItems().forEach(n => selected.add(n.path));
+  else { const out = []; collect(q ? filt(treeData) : treeData, '', out); out.forEach(p => selected.add(p)); }
+  render();
+};
 $('bClear').onclick = () => { selected.clear(); render(); };
 $('bZip').onclick = () => downloadZip(outermost([...selected]));
 $('bDel').onclick = () => askDelete(outermost([...selected]));
@@ -618,13 +708,19 @@ $('tree').addEventListener('click', e => {
   if (z) { e.preventDefault(); return downloadZip([z.dataset.zip]); }
   const a = e.target.closest('.act[data-dest]');
   if (a) { e.preventDefault(); setDest(a.dataset.dest); return toast('Uploads will be saved to /' + a.dataset.dest); }
+  const nav = e.target.closest('[data-nav]');
+  if (nav) { gridPath = nav.dataset.nav; return render(); }
+  const o = e.target.closest('[data-open]');
+  if (o) { if (selecting) return o.querySelector('.chk').click(); gridPath = o.dataset.open; return render(); }
   const v = e.target.closest('[data-view]');
   if (v && selecting && !e.target.closest('.act')) return v.querySelector('.chk').click(); // select mode: a click selects
   if (v) openView(v.dataset.view, +v.dataset.size);
 });
 $('tree').addEventListener('keydown', e => {
-  const v = e.target.closest('[data-view]');
-  if (v && e.target === v && e.key === 'Enter') openView(v.dataset.view, +v.dataset.size);
+  if (e.key !== 'Enter') return;
+  const v = e.target.closest('[data-view]'), o = e.target.closest('[data-open]');
+  if (v && e.target === v) openView(v.dataset.view, +v.dataset.size);
+  else if (o && e.target === o) { gridPath = o.dataset.open; render(); }
 });
 $('viewer').addEventListener('close', () => { $('vBody').innerHTML = ''; });
 document.addEventListener('click', e => {
@@ -662,6 +758,19 @@ $('cYes').onclick = async () => {
   $('cYes').disabled = false; $('confirm').close();
 };
 
+/* ---------- List / grid toggle ---------- */
+function setView(m){
+  viewMode = m;
+  try { localStorage.setItem('view', m); } catch {}
+  $('vList').setAttribute('aria-pressed', m === 'list');
+  $('vGrid').setAttribute('aria-pressed', m === 'grid');
+  $('expandAll').hidden = $('collapseAll').hidden = m === 'grid';
+  render();
+}
+$('vList').onclick = () => setView('list');
+$('vGrid').onclick = () => setView('grid');
+
+setView(viewMode);
 renderStaged(); loadTree();
 </script>
 </body>
