@@ -23,7 +23,7 @@
   header{margin-bottom:28px}
   h1{font-size:28px;letter-spacing:-.02em;margin:0 0 4px}
   header p{margin:0;color:var(--dim)}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start}
+  .grid{display:grid;grid-template-columns:1fr;gap:24px;align-items:start} /* Upload on top, Stored files below at full width */
   @media(max-width:900px){.grid{grid-template-columns:1fr}}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
   .card-h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
@@ -549,9 +549,9 @@ function renderNodes(nodes, base){
   return '<ul>' + nodes.map(n => {
     const p = base + n.name, pk = selected.has(p) ? ' picked' : '';
     if (n.type === 'dir') {
-      return `<li><details${q ? ' open' : ''}><summary><div class="node${pk}">${chk(p)}${ICON.chev}${ICON.folder}<span class="label multi" title="/${esc(p)}"><span class="nm">${shown(n.name, 40)}</span><span class="sub">${plural(n.files, 'file')} · ${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act" data-zip="${esc(p)}" title="Download as ZIP" aria-label="Download /${esc(p)} as ZIP">${ICON.dl}</button><button class="act danger" data-del="${esc(p)}" title="Delete folder" aria-label="Delete folder /${esc(p)}">${ICON.trash}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
+      return `<li><details${q ? ' open' : ''}><summary><div class="node${pk}">${chk(p)}${ICON.chev}${ICON.folder}<span class="label multi" title="/${esc(p)}"><span class="nm">${shown(n.name, 70)}</span><span class="sub">${plural(n.files, 'file')} · ${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act" data-zip="${esc(p)}" title="Download as ZIP" aria-label="Download /${esc(p)} as ZIP">${ICON.dl}</button><button class="act danger" data-del="${esc(p)}" title="Delete folder" aria-label="Delete folder /${esc(p)}">${ICON.trash}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
     }
-    return `<li><div class="node leaf${pk}" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" aria-label="Preview ${esc(n.name)}">${chk(p)}${ICON.file}<span class="label multi" title="/${esc(p)}"><span class="nm">${shown(n.name, 40)}</span><span class="sub">${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a><button class="act danger" data-del="${esc(p)}" title="Delete file" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></li>`;
+    return `<li><div class="node leaf${pk}" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" aria-label="Preview ${esc(n.name)}">${chk(p)}${ICON.file}<span class="label multi" title="/${esc(p)}"><span class="nm">${shown(n.name, 70)}</span><span class="sub">${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a><button class="act danger" data-del="${esc(p)}" title="Delete file" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></li>`;
   }).join('') + '</ul>';
 }
 
