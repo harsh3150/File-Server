@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Drop box</title>
+<title>File Server</title>
 <style>
   :root{
     --bg:#f3f5f4; --panel:#ffffff; --ink:#18211f; --dim:#66726f; --line:#e1e6e4;
@@ -134,7 +134,7 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>Drop box</h1>
+    <h1>File Server</h1>
     <p>Upload files or whole folders, then browse everything stored on the server.</p>
   </header>
 
@@ -298,7 +298,7 @@ function setUploading(on){
   $('cancel').hidden = !on; $('upload').hidden = on; $('clear').disabled = on;
   $('barFill').style.width = '0';
   $('stats').textContent = on ? 'Starting…' : '';
-  if (!on) document.title = 'Drop box';
+  if (!on) document.title = 'File Server';
 }
 $('cancel').onclick = () => activeXhr && activeXhr.abort();
 
@@ -324,7 +324,7 @@ $('upload').onclick = () => {
     const k = ends.findIndex(x => x > done), cur = k < 0 ? items.length : k + 1;
     const pct = Math.floor(frac * 100);
     $('barFill').style.width = pct + '%';
-    document.title = pct + '% · Drop box';
+    document.title = pct + '% · File Server';
     const eta = frac >= 1 ? 'Finishing up…' : speed ? '≈ ' + dur((totalBytes - done) / speed) + ' left' : 'Estimating time…';
     $('stats').innerHTML = `<b>${pct}%</b> · ${fmt(Math.round(done))} of ${fmt(totalBytes)}${speed ? ' · ' + fmt(Math.round(speed)) + '/s' : ''} · ${eta}<span class="cur">File ${cur} of ${items.length}: ${esc(items[cur - 1].path)}</span>`;
   };
