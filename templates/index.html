@@ -88,6 +88,32 @@
 
   .toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,20px);background:var(--ink);color:var(--bg);padding:11px 18px;border-radius:12px;font-weight:500;opacity:0;pointer-events:none;transition:.25s}
   .toast.show{opacity:1;transform:translate(-50%,0)}
+  .dest{display:flex;align-items:center;gap:10px;margin:0 20px 20px;padding:8px 8px 8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--hover)}
+  .dest span{color:var(--dim);font-size:13px}
+  .dest code{flex:1;min-width:0;font:13px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .node .act{color:var(--dim);line-height:0;padding:4px;border:0;background:none;border-radius:8px;opacity:0;transition:opacity .15s}
+  .node:hover .act,.node .act:focus-visible{opacity:1}
+  .node .act:hover{color:var(--accent);background:var(--accent-soft)}
+  @media(hover:none){.node .act{opacity:1}}
+  .leaf{cursor:pointer}
+  dialog{border:1px solid var(--line);border-radius:16px;padding:0;background:var(--panel);color:var(--ink);width:min(92vw,520px);max-height:86vh;box-shadow:0 24px 60px rgba(0,0,0,.35)}
+  dialog::backdrop{background:rgba(8,14,13,.55);backdrop-filter:blur(2px)}
+  dialog[open]{display:flex;flex-direction:column}
+  #viewer{width:min(94vw,980px);height:86vh}
+  .dlg-h{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+  .dlg-h h2{flex:1;min-width:0;font:600 14px var(--mono);margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .dlg-b{flex:1;overflow:auto;padding:10px 12px;min-height:160px}
+  .dlg-f,.newf{display:flex;gap:10px;align-items:center;padding:12px 18px;border-top:1px solid var(--line)}
+  .dlg-f code{flex:1;min-width:0;font:13px var(--mono);overflow:hidden;text-overflow:ellipsis}
+  .newf input{flex:1;min-width:0;font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+  .pick{cursor:pointer}
+  .pick.sel{background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .view-b{display:flex;align-items:center;justify-content:center;padding:0;background:var(--bg)}
+  .view-b img,.view-b video{max-width:100%;max-height:100%}
+  .view-b iframe{width:100%;height:100%;border:0}
+  .view-b pre{align-self:stretch;width:100%;margin:0;padding:18px;font:13px/1.6 var(--mono);white-space:pre-wrap;word-break:break-word;overflow:auto}
+  .nop{text-align:center;color:var(--dim);padding:40px}
+  .nop .btn{margin-top:14px}
   @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -112,6 +138,11 @@
         </div>
         <input type="file" id="fileInput" multiple hidden>
         <input type="file" id="folderInput" webkitdirectory directory multiple hidden>
+      </div>
+
+      <div class="dest">
+        <span>Save to</span><code id="destPath">/</code>
+        <button class="btn" id="changeDest">Change folder</button>
       </div>
 
       <div class="staged" id="staged">
@@ -140,6 +171,18 @@
     </section>
   </div>
 </div>
+<dialog id="picker">
+  <div class="dlg-h"><h2 style="font-family:var(--sans);font-size:16px">Choose a folder</h2><button class="x" data-close aria-label="Close"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div class="dlg-b tree" id="pickTree"></div>
+  <div class="newf"><input id="newName" placeholder="New folder name, e.g. photos/2026" aria-label="New folder name"><button class="btn" id="mkBtn">Create inside selected</button></div>
+  <div class="dlg-f"><code id="pickSel">/</code><button class="btn primary" id="useDest">Use this folder</button></div>
+</dialog>
+
+<dialog id="viewer">
+  <div class="dlg-h"><h2 id="vTitle"></h2><a class="btn" id="vDl" href="#">Download</a><button class="x" data-close aria-label="Close preview"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div class="dlg-b view-b" id="vBody"></div>
+</dialog>
+
 <div class="toast" id="toast" role="status"></div>
 
 <script>
@@ -155,6 +198,7 @@ const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',
 const fmt = b => { if (b < 1024) return b + ' B'; const u = ['KB','MB','GB','TB']; let i = -1; do { b /= 1024; i++; } while (b >= 1024 && i < 3); return b.toFixed(b < 10 ? 1 : 0) + ' ' + u[i]; };
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 
+let dest = ''; // folder (relative to root) the next upload is saved into
 let staged = new Map(); // path -> {file, path}
 
 function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200); }
@@ -173,7 +217,7 @@ function renderStaged(){
   $('upload').disabled = !items.length;
   $('list').innerHTML = items.map(({file, path}) => {
     const i = path.lastIndexOf('/');
-    const dir = i > -1 ? '/' + path.slice(0, i + 1) : '/';
+    const dir = '/' + (dest ? dest + '/' : '') + (i > -1 ? path.slice(0, i + 1) : '');
     return `<li class="row">${ICON.file}<div class="meta"><div class="name">${esc(path.slice(i + 1))}</div><div class="dir">${esc(dir)}</div></div><span class="size">${fmt(file.size)}</span><button class="x" data-path="${esc(path)}" aria-label="Remove ${esc(path)}">${ICON.x}</button></li>`;
   }).join('');
 }
@@ -223,6 +267,7 @@ $('upload').onclick = () => {
   const items = [...staged.values()]; if (!items.length) return;
   const fd = new FormData();
   for (const {file, path} of items) { fd.append('files', file, file.name); fd.append('paths', path); }
+  fd.append('dest', dest);
   const xhr = new XMLHttpRequest();
   $('upload').disabled = true; $('bar').classList.add('on'); $('barFill').style.width = '0';
   xhr.upload.onprogress = e => { if (e.lengthComputable) $('barFill').style.width = (e.loaded / e.total * 100) + '%'; };
@@ -253,14 +298,14 @@ function renderNodes(nodes, base){
   return '<ul>' + nodes.map(n => {
     const p = base + n.name;
     if (n.type === 'dir') {
-      return `<li><details><summary><div class="node">${ICON.chev}${ICON.folder}<span class="label" title="/${esc(p)}">${esc(n.name)}</span><span class="count">${plural(n.files, 'file')} · ${fmt(n.size)}</span></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
+      return `<li><details><summary><div class="node">${ICON.chev}${ICON.folder}<span class="label" title="/${esc(p)}">${esc(n.name)}</span><span class="count">${plural(n.files, 'file')} · ${fmt(n.size)}</span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
     }
-    return `<li><div class="node leaf">${ICON.file}<span class="label" title="/${esc(p)}">${esc(n.name)}</span><span class="count">${fmt(n.size)}</span><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a></div></li>`;
+    return `<li><div class="node leaf" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" aria-label="Preview ${esc(n.name)}">${ICON.file}<span class="label" title="/${esc(p)}">${esc(n.name)}</span><span class="count">${fmt(n.size)}</span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a></div></li>`;
   }).join('') + '</ul>';
 }
 
 async function loadTree(){
-  const nodes = await (await fetch('/api/tree')).json();
+  const nodes = treeData = await (await fetch('/api/tree')).json();
   const s = stats(nodes);
   $('summary').textContent = s.files ? `${plural(s.files, 'file')} · ${fmt(s.size)}` : '';
   if (!nodes.length) { $('tree').innerHTML = '<div class="empty">Nothing here yet. Upload a file or folder to get started.</div>'; return; }
@@ -269,6 +314,85 @@ async function loadTree(){
 const setAll = open => document.querySelectorAll('#tree details').forEach((d, i) => { d.open = i === 0 ? true : open; });
 $('expandAll').onclick = () => setAll(true);
 $('collapseAll').onclick = () => setAll(false);
+
+/* ---------- Destination folder picker ---------- */
+ICON.eye = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+ICON.addf = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v10m-5-5h10"/><path d="M4 20h16"/></svg>';
+let treeData = [], sel = '';
+
+function setDest(p){ dest = p; $('destPath').textContent = '/' + p; renderStaged(); }
+
+function dirsHtml(nodes, base){
+  const ds = nodes.filter(n => n.type === 'dir');
+  if (!ds.length) return '';
+  return '<ul>' + ds.map(n => {
+    const p = base + n.name, kids = dirsHtml(n.children, p + '/');
+    return `<li><details open><summary><div class="node pick${p === sel ? ' sel' : ''}" data-p="${esc(p)}">${kids ? ICON.chev : '<span style="width:16px"></span>'}${ICON.folder}<span class="label">${esc(n.name)}</span></div></summary>${kids}</details></li>`;
+  }).join('') + '</ul>';
+}
+function renderPicker(){
+  $('pickSel').textContent = '/' + sel;
+  $('pickTree').innerHTML = `<ul><li><div class="node pick${sel === '' ? ' sel' : ''}" data-p="">${ICON.folder}<span class="label"><b>/</b> (root)</span></div>${dirsHtml(treeData, '')}</li></ul>`;
+}
+$('changeDest').onclick = () => { sel = dest; renderPicker(); $('picker').showModal(); };
+$('pickTree').addEventListener('click', e => {
+  const n = e.target.closest('.pick'); if (!n) return;
+  if (!e.target.closest('.chev')) e.preventDefault(); // chevron toggles, name selects
+  sel = n.dataset.p; renderPicker();
+});
+$('useDest').onclick = () => { setDest(sel); $('picker').close(); };
+$('mkBtn').onclick = async () => {
+  const name = $('newName').value.trim().replace(/^\/+|\/+$/g, '');
+  if (!name) return toast('Type a name for the new folder.');
+  const path = (sel ? sel + '/' : '') + name;
+  const r = await fetch('/api/mkdir', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({path})});
+  if (!r.ok) return toast((await r.json()).error || 'Could not create the folder.');
+  $('newName').value = ''; sel = path; await loadTree(); renderPicker(); toast('Created /' + path);
+};
+$('newName').addEventListener('keydown', e => { if (e.key === 'Enter') $('mkBtn').click(); });
+
+/* ---------- Tree actions & file preview ---------- */
+const MEDIA = {
+  img: 'png jpg jpeg gif webp svg bmp ico avif', vid: 'mp4 webm mov m4v ogv', aud: 'mp3 wav ogg m4a flac', pdf: 'pdf',
+  txt: 'txt md json csv log py js ts jsx tsx html css xml yml yaml toml ini sh c cpp h java go rs rb php sql env cfg conf'
+};
+const kindOf = ext => Object.keys(MEDIA).find(k => MEDIA[k].split(' ').includes(ext));
+const TEXT_LIMIT = 256 * 1024;
+
+async function openView(p, size){
+  const enc = p.split('/').map(encodeURIComponent).join('/');
+  const url = '/view/' + enc, body = $('vBody');
+  $('vTitle').textContent = '/' + p; $('vDl').href = '/download/' + enc;
+  const kind = kindOf(p.split('.').pop().toLowerCase());
+  body.innerHTML = '';
+  if (kind === 'img') body.innerHTML = `<img src="${url}" alt="${esc(p)}">`;
+  else if (kind === 'vid') body.innerHTML = `<video src="${url}" controls autoplay></video>`;
+  else if (kind === 'aud') body.innerHTML = `<audio src="${url}" controls style="width:80%"></audio>`;
+  else if (kind === 'pdf') body.innerHTML = `<iframe src="${url}" title="${esc(p)}"></iframe>`;
+  else if (kind === 'txt') {
+    const pre = document.createElement('pre'); pre.textContent = 'Loading…'; body.append(pre);
+    try {
+      const r = await fetch(url, {headers: {Range: 'bytes=0-' + (TEXT_LIMIT - 1)}});
+      pre.textContent = (await r.text()) + (size > TEXT_LIMIT ? `\n\n… showing the first ${fmt(TEXT_LIMIT)} of ${fmt(size)}. Download the file to see the rest.` : '');
+    } catch { pre.textContent = 'Could not load this file.'; }
+  } else body.innerHTML = `<div class="nop"><strong>No preview for this file type</strong><br>Download it to open it on your device.<br><a class="btn primary" href="/download/${enc}">Download</a></div>`;
+  if (!$('viewer').open) $('viewer').showModal();
+}
+$('tree').addEventListener('click', e => {
+  if (e.target.closest('a.dl')) return;
+  const a = e.target.closest('.act[data-dest]');
+  if (a) { e.preventDefault(); setDest(a.dataset.dest); return toast('Uploads will be saved to /' + a.dataset.dest); }
+  const v = e.target.closest('[data-view]'); if (v) openView(v.dataset.view, +v.dataset.size);
+});
+$('tree').addEventListener('keydown', e => {
+  const v = e.target.closest('[data-view]');
+  if (v && e.key === 'Enter') openView(v.dataset.view, +v.dataset.size);
+});
+$('viewer').addEventListener('close', () => { $('vBody').innerHTML = ''; });
+document.addEventListener('click', e => {
+  const c = e.target.closest('[data-close]'); if (c) return c.closest('dialog').close();
+  if (e.target.tagName === 'DIALOG') e.target.close(); // click on backdrop
+});
 
 renderStaged(); loadTree();
 </script>

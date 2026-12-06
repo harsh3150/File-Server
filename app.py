@@ -1,3 +1,4 @@
+import mimetypes
 import os
 import re
 from flask import Flask, request, jsonify, render_template, send_from_directory
@@ -53,10 +54,11 @@ def upload():
     if not files:
         return jsonify(error="No files received."), 400
 
+    dest_dir = request.form.get("dest", "")  # folder to save into, relative to root
     saved, skipped = 0, []
     for i, f in enumerate(files):
         rel = paths[i] if i < len(paths) else f.filename
-        dest = clean_path(rel)
+        dest = clean_path(f"{dest_dir}/{rel}")
         if not dest:
             skipped.append(rel)
             continue
@@ -64,6 +66,29 @@ def upload():
         f.save(dest)
         saved += 1
     return jsonify(saved=saved, skipped=skipped)
+
+
+@app.route("/api/mkdir", methods=["POST"])
+def mkdir():
+    path = clean_path((request.get_json(silent=True) or {}).get("path", ""))
+    if not path:
+        return jsonify(error="Enter a valid folder name."), 400
+    os.makedirs(path, exist_ok=True)
+    return jsonify(ok=True)
+
+
+@app.route("/view/<path:filepath>")
+def view(filepath):
+    """Serve a file inline for the preview dialog."""
+    mt = mimetypes.guess_type(filepath)[0] or "application/octet-stream"
+    # Never let uploaded markup run as a page on this origin
+    if mt in ("text/html", "application/xhtml+xml", "text/xml", "application/xml", "text/javascript"):
+        mt = "text/plain"
+    resp = send_from_directory(UPLOAD_FOLDER, filepath, mimetype=mt, as_attachment=False)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    if mt != "application/pdf":
+        resp.headers["Content-Security-Policy"] = "sandbox"
+    return resp
 
 
 @app.route("/download/<path:filepath>")
