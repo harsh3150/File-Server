@@ -180,6 +180,15 @@
   .th{aspect-ratio:1;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--dim)}
   .th img{width:100%;height:100%;object-fit:cover}
   .th .ic{width:44px;height:44px}
+  .th{position:relative;overflow:hidden}
+  .play{position:absolute;right:8px;bottom:8px;width:26px;height:26px;border-radius:50%;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;pointer-events:none}
+  .play::before{content:"";margin-left:2px;border-left:9px solid #fff;border-top:6px solid transparent;border-bottom:6px solid transparent}
+  .arc{align-self:stretch;width:100%;padding:6px 8px;overflow:auto;font-size:13px}
+  .arc-h{padding:8px 10px;color:var(--dim);position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line)}
+  .arc-r{display:flex;gap:12px;align-items:center;padding:4px 10px;border-bottom:1px solid var(--line)}
+  .arc-n{flex:1;min-width:0;display:flex;align-items:center;gap:8px;font:12.5px var(--mono);word-break:break-all}
+  .arc-n .ic{width:15px;height:15px;flex:none}
+  .arc-s{color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
   .ficon{position:relative;width:64px;height:72px;display:flex;align-items:center;justify-content:center}
   .th .ficon .ic{width:64px;height:72px;stroke-width:1.2}
   .ficon b{position:absolute;left:0;right:0;bottom:16px;text-align:center;font:700 12px var(--mono);letter-spacing:.02em;color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px}
@@ -557,9 +566,9 @@ function fileIcon(name){ // generic file icon with its extension (TAR, PDF, ZIP.
 }
 function tile(n){
   const p = n.path, dir = n.type === 'dir', pk = selected.has(p) ? ' picked' : '';
-  const isImg = !dir && kindOf(p.split('.').pop().toLowerCase()) === 'img';
-  const th = dir ? ICON.folder : isImg
-    ? `<img loading="lazy" decoding="async" src="/thumb/${enc(p)}" alt="" data-n="${esc(n.name)}" onerror="this.parentNode.innerHTML=fileIcon(this.dataset.n)">`
+  const kind = dir ? '' : kindOf(p.split('.').pop().toLowerCase());
+  const th = dir ? ICON.folder : (kind === 'img' || kind === 'pdf' || kind === 'vid')
+    ? `<img loading="lazy" decoding="async" src="/thumb/${enc(p)}" alt="" data-n="${esc(n.name)}" onerror="this.parentNode.innerHTML=fileIcon(this.dataset.n)">` + (kind === 'vid' ? '<span class="play"></span>' : '')
     : fileIcon(n.name);
   const attrs = dir ? `data-open="${esc(p)}"` : `data-view="${esc(p)}" data-size="${n.size}"`;
   const acts = dir
@@ -680,6 +689,17 @@ const MEDIA = {
 };
 const kindOf = ext => Object.keys(MEDIA).find(k => MEDIA[k].split(' ').includes(ext));
 const TEXT_LIMIT = 256 * 1024;
+const isArchive = n => /\.(zip|tar|tgz|tbz2|txz|tar\.(gz|bz2|xz))$/i.test(n);
+async function showArchive(encPath, body){
+  const box = document.createElement('div'); box.className = 'arc'; box.textContent = 'Reading archive…'; body.append(box);
+  try {
+    const r = await fetch('/api/archive/' + encPath), d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    const more = d.truncated || d.entries.length < d.total;
+    box.innerHTML = `<div class="arc-h">${plural(d.total, 'item')}${d.truncated ? '+' : ''}${more ? ` · showing the first ${d.entries.length}` : ''}</div>` +
+      d.entries.map(e => `<div class="arc-r"><span class="arc-n">${e.dir ? ICON.folder : ICON.file}${esc(e.name)}</span><span class="arc-s">${e.dir ? '' : fmt(e.size)}</span></div>`).join('');
+  } catch (err) { box.textContent = err.message || 'Could not read this archive.'; }
+}
 
 async function openView(p, size){
   const enc = p.split('/').map(encodeURIComponent).join('/');
@@ -687,7 +707,8 @@ async function openView(p, size){
   $('vTitle').textContent = '/' + p; $('vDl').href = '/download/' + enc;
   const kind = kindOf(p.split('.').pop().toLowerCase());
   body.innerHTML = '';
-  if (kind === 'img') body.innerHTML = `<img src="${url}" alt="${esc(p)}">`;
+  if (isArchive(p)) await showArchive(enc, body);
+  else if (kind === 'img') body.innerHTML = `<img src="${url}" alt="${esc(p)}">`;
   else if (kind === 'vid') body.innerHTML = `<video src="${url}" controls autoplay></video>`;
   else if (kind === 'aud') body.innerHTML = `<audio src="${url}" controls style="width:80%"></audio>`;
   else if (kind === 'pdf') body.innerHTML = `<iframe src="${url}" title="${esc(p)}"></iframe>`;
