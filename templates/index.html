@@ -133,7 +133,7 @@
   .tree.selecting .chk{display:block}
   .node.leaf{padding-left:32px}
   .tree.selecting .node.leaf{padding-left:8px}
-  .tree.selecting .leaf .chk+.ic{margin-left:24px}
+  .tree.selecting .leaf .chk+.ic,.tree.selecting .leaf .chk+.li{margin-left:24px}
   .btn.ghost[aria-pressed=true]{background:var(--accent-soft);color:var(--accent)}
   mark{background:color-mix(in srgb,var(--folder) 45%,transparent);color:inherit;border-radius:3px;padding:0 1px}
   .mini{display:none;height:3px;border-radius:9px;background:var(--line);margin-top:5px;overflow:hidden}
@@ -202,6 +202,14 @@
   .tile .act,.tile a.dl{color:var(--dim);line-height:0;padding:5px;border:0;background:none;border-radius:8px;cursor:pointer}
   .tile .act:hover,.tile a.dl:hover{color:var(--accent);background:var(--accent-soft)}
   .tile .act.danger:hover{color:var(--danger);background:var(--hover)}
+
+  /* File-type icons (list rows, upload queue, grid tiles) */
+  .c-img{--c:#10b981}.c-vid{--c:#8b5cf6}.c-aud{--c:#ec4899}.c-pdf{--c:#ef4444}.c-txt{--c:#3b82f6}.c-arc{--c:#f59e0b}
+  .li{position:relative;flex:none;width:30px;height:36px;display:inline-flex;align-items:center;justify-content:center;color:var(--c,var(--dim))}
+  .li .ic{width:30px;height:36px;stroke-width:1.4;color:inherit}
+  .li b{position:absolute;left:0;right:0;bottom:8px;text-align:center;font:700 8px var(--mono);overflow:hidden;white-space:nowrap}
+  .ficon{color:var(--c,var(--dim))}
+  .ficon b{color:var(--c,var(--accent))}
 
   /* Hover popup (desktop only) */
   .hp{position:fixed;z-index:50;max-width:min(320px,calc(100vw - 16px));padding:10px 12px;border-radius:12px;background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.28);pointer-events:none;font-size:13px;line-height:1.4}
@@ -356,7 +364,7 @@ function renderStaged(){
   $('list').innerHTML = items.map(({file, path}) => {
     const i = path.lastIndexOf('/');
     const dir = '/' + (dest ? dest + '/' : '') + (i > -1 ? path.slice(0, i + 1) : '');
-    return `<li class="row" data-path="${esc(path)}">${ICON.file}<div class="meta"><div class="name">${esc(path.slice(i + 1))}</div><div class="dir">${esc(dir)}</div><div class="mini"><i></i></div></div><span class="size">${fmt(file.size)}</span><span class="st"></span><button class="x" aria-label="Remove ${esc(path)}">${ICON.x}</button></li>`;
+    return `<li class="row" data-path="${esc(path)}">${listIcon(path.slice(i + 1))}<div class="meta"><div class="name">${esc(path.slice(i + 1))}</div><div class="dir">${esc(dir)}</div><div class="mini"><i></i></div></div><span class="size">${fmt(file.size)}</span><span class="st"></span><button class="x" aria-label="Remove ${esc(path)}">${ICON.x}</button></li>`;
   }).join('');
   rows.clear();
   for (const li of $('list').children) rows.set(li.dataset.path, li);
@@ -559,7 +567,7 @@ function renderNodes(nodes, base){
     if (n.type === 'dir') {
       return `<li><details${q ? ' open' : ''}><summary><div class="node${pk}" data-tip="${esc(p)}">${chk(p)}${ICON.chev}${ICON.folder}<span class="label multi"><span class="nm">${shown(n.name, 70)}</span><span class="sub">${plural(n.files, 'file')} · ${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act" data-zip="${esc(p)}" title="Download as ZIP" aria-label="Download /${esc(p)} as ZIP">${ICON.dl}</button><button class="act danger" data-del="${esc(p)}" title="Delete folder" aria-label="Delete folder /${esc(p)}">${ICON.trash}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
     }
-    return `<li><div class="node leaf${pk}" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" data-tip="${esc(p)}" aria-label="Preview ${esc(n.name)}">${chk(p)}${ICON.file}<span class="label multi"><span class="nm">${shown(n.name, 70)}</span><span class="sub">${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a><button class="act danger" data-del="${esc(p)}" title="Delete file" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></li>`;
+    return `<li><div class="node leaf${pk}" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" data-tip="${esc(p)}" aria-label="Preview ${esc(n.name)}">${chk(p)}${listIcon(n.name)}<span class="label multi"><span class="nm">${shown(n.name, 70)}</span><span class="sub">${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a><button class="act danger" data-del="${esc(p)}" title="Delete file" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></li>`;
   }).join('') + '</ul>';
 }
 
@@ -575,9 +583,17 @@ function gridItems(){
   }
   return out;
 }
+const extOf = n => { const i = n.lastIndexOf('.'); return i > 0 && i < n.length - 1 ? n.slice(i + 1) : ''; };
+function catOf(name){ // icon colour group
+  if (isArchive(name)) return 'arc';
+  return {img: 'img', vid: 'vid', aud: 'aud', pdf: 'pdf', txt: 'txt'}[kindOf(extOf(name).toLowerCase())] || 'oth';
+}
+function listIcon(name){ // small file icon with its extension, for list rows
+  return `<span class="li c-${catOf(name)}">${ICON.file}<b>${esc(extOf(name).toUpperCase().slice(0, 4) || 'FILE')}</b></span>`;
+}
 function fileIcon(name){ // generic file icon with its extension (TAR, PDF, ZIP...) on it
   const i = name.lastIndexOf('.'), ext = i > 0 && i < name.length - 1 ? name.slice(i + 1).toUpperCase().slice(0, 5) : 'FILE';
-  return `<div class="ficon">${ICON.file}<b>${esc(ext)}</b></div>`;
+  return `<div class="ficon c-${catOf(name)}">${ICON.file}<b>${esc(ext)}</b></div>`;
 }
 function tile(n){
   const p = n.path, dir = n.type === 'dir', pk = selected.has(p) ? ' picked' : '';
