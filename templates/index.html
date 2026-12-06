@@ -202,6 +202,13 @@
   .tile .act,.tile a.dl{color:var(--dim);line-height:0;padding:5px;border:0;background:none;border-radius:8px;cursor:pointer}
   .tile .act:hover,.tile a.dl:hover{color:var(--accent);background:var(--accent-soft)}
   .tile .act.danger:hover{color:var(--danger);background:var(--hover)}
+
+  /* Hover popup (desktop only) */
+  .hp{position:fixed;z-index:50;max-width:min(320px,calc(100vw - 16px));padding:10px 12px;border-radius:12px;background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.28);pointer-events:none;font-size:13px;line-height:1.4}
+  .hp-img{display:block;width:240px;max-width:100%;height:180px;object-fit:contain;background:var(--bg);border-radius:8px;margin-bottom:8px}
+  .hp-name{font-weight:600;overflow-wrap:anywhere}
+  .hp-path{font:12px var(--mono);color:var(--dim);overflow-wrap:anywhere;margin-top:2px}
+  .hp-meta{color:var(--dim);font-size:12.5px;margin-top:4px}
 </style>
 </head>
 <body>
@@ -295,6 +302,7 @@
   <div class="dlg-f"><button class="btn" data-close autofocus>Cancel</button><button class="btn danger" id="cYes">Delete</button></div>
 </dialog>
 
+<div class="hp" id="hp" role="tooltip" hidden></div>
 <div class="toast" id="toast" role="status"></div>
 
 <script>
@@ -549,9 +557,9 @@ function renderNodes(nodes, base){
   return '<ul>' + nodes.map(n => {
     const p = base + n.name, pk = selected.has(p) ? ' picked' : '';
     if (n.type === 'dir') {
-      return `<li><details${q ? ' open' : ''}><summary><div class="node${pk}">${chk(p)}${ICON.chev}${ICON.folder}<span class="label multi" title="/${esc(p)}"><span class="nm">${shown(n.name, 70)}</span><span class="sub">${plural(n.files, 'file')} · ${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act" data-zip="${esc(p)}" title="Download as ZIP" aria-label="Download /${esc(p)} as ZIP">${ICON.dl}</button><button class="act danger" data-del="${esc(p)}" title="Delete folder" aria-label="Delete folder /${esc(p)}">${ICON.trash}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
+      return `<li><details${q ? ' open' : ''}><summary><div class="node${pk}" data-tip="${esc(p)}">${chk(p)}${ICON.chev}${ICON.folder}<span class="label multi"><span class="nm">${shown(n.name, 70)}</span><span class="sub">${plural(n.files, 'file')} · ${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act" data-zip="${esc(p)}" title="Download as ZIP" aria-label="Download /${esc(p)} as ZIP">${ICON.dl}</button><button class="act danger" data-del="${esc(p)}" title="Delete folder" aria-label="Delete folder /${esc(p)}">${ICON.trash}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
     }
-    return `<li><div class="node leaf${pk}" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" aria-label="Preview ${esc(n.name)}">${chk(p)}${ICON.file}<span class="label multi" title="/${esc(p)}"><span class="nm">${shown(n.name, 70)}</span><span class="sub">${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a><button class="act danger" data-del="${esc(p)}" title="Delete file" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></li>`;
+    return `<li><div class="node leaf${pk}" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" data-tip="${esc(p)}" aria-label="Preview ${esc(n.name)}">${chk(p)}${ICON.file}<span class="label multi"><span class="nm">${shown(n.name, 70)}</span><span class="sub">${fmt(n.size)} · ${when(n.mtime)}</span></span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a><button class="act danger" data-del="${esc(p)}" title="Delete file" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></li>`;
   }).join('') + '</ul>';
 }
 
@@ -581,7 +589,7 @@ function tile(n){
   const acts = dir
     ? `<button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act" data-zip="${esc(p)}" title="Download as ZIP" aria-label="Download /${esc(p)} as ZIP">${ICON.dl}</button>`
     : `<a class="dl" href="${href(p)}" title="Download" aria-label="Download ${esc(n.name)}">${ICON.dl}</a>`;
-  return `<div class="tile${pk}" ${attrs} tabindex="0" role="button" title="/${esc(p)}" aria-label="${dir ? 'Open folder' : 'Preview'} ${esc(n.name)}">${chk(p)}<div class="th">${th}</div><div class="tcap"><div class="n">${shown(n.name, 28)}</div><div class="s">${dir ? plural(n.files, 'file') : fmt(n.size)} · ${day(n.mtime)}</div></div><div class="tacts">${acts}<button class="act danger" data-del="${esc(p)}" title="Delete" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></div>`;
+  return `<div class="tile${pk}" ${attrs} tabindex="0" role="button" data-tip="${esc(p)}" aria-label="${dir ? 'Open folder' : 'Preview'} ${esc(n.name)}">${chk(p)}<div class="th">${th}</div><div class="tcap"><div class="n">${shown(n.name, 28)}</div><div class="s">${dir ? plural(n.files, 'file') : fmt(n.size)} · ${day(n.mtime)}</div></div><div class="tacts">${acts}<button class="act danger" data-del="${esc(p)}" title="Delete" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></div>`;
 }
 function gridHtml(){
   const items = gridItems();
@@ -599,6 +607,7 @@ function updateBulk(){
   $('bulkCount').textContent = plural(selected.size, 'item') + ' selected';
 }
 function render(){
+  hpHide();
   const full = stats(treeData), nodes = q ? filt(treeData) : treeData, shown = q ? stats(nodes) : full;
   $('summary').textContent = !treeData.length ? '' : q ? `${shown.files} of ${plural(full.files, 'file')} shown` : `${plural(full.files, 'file')} · ${fmt(full.size)}`;
   updateBulk();
@@ -785,6 +794,39 @@ $('cYes').onclick = async () => {
   } catch (err) { toast(err.message || 'Could not delete. Try again.'); }
   $('cYes').disabled = false; $('confirm').close();
 };
+
+/* ---------- Hover popup: full name (and a larger preview in grid view) ---------- */
+let hpT = 0, hpEl = null, hpX = 0;
+const canHover = matchMedia('(hover:hover)').matches;
+function hpHide(){ clearTimeout(hpT); hpEl = null; const h = $('hp'); h.hidden = true; h.innerHTML = ''; }
+function hpShow(el){
+  const p = el.dataset.tip, n = findNode(p), h = $('hp'); if (!n) return;
+  const i = p.lastIndexOf('/'), parent = '/' + (i > -1 ? p.slice(0, i + 1) : '');
+  const kind = n.type === 'dir' ? '' : kindOf(p.split('.').pop().toLowerCase());
+  const prev = viewMode === 'grid' && (kind === 'img' || kind === 'pdf' || kind === 'vid')
+    ? `<img class="hp-img" src="/thumb/${enc(p)}" alt="" onerror="this.remove()">` : '';
+  const meta = (n.type === 'dir' ? plural(n.files, 'file') + ' · ' + fmt(n.size) : fmt(n.size)) + ' · ' + when(n.mtime);
+  h.innerHTML = prev + `<div class="hp-name">${esc(n.name)}</div><div class="hp-path">${esc(parent)}</div><div class="hp-meta">${meta}</div>`;
+  h.style.visibility = 'hidden'; h.hidden = false;
+  const r = el.getBoundingClientRect(), w = h.offsetWidth, ht = h.offsetHeight, m = 8;
+  const cx = viewMode === 'grid' ? r.left + r.width / 2 : hpX; // tiles: centred on the tile; wide rows: near the cursor
+  const x = Math.min(Math.max(cx - w / 2, m), innerWidth - w - m);
+  let y = r.bottom + m; if (y + ht > innerHeight - m) y = Math.max(r.top - ht - m, m);
+  h.style.left = x + 'px'; h.style.top = y + 'px'; h.style.visibility = '';
+}
+$('tree').addEventListener('mouseover', e => {
+  if (!canHover) return;
+  hpX = e.clientX;
+  const el = e.target.closest('[data-tip]');
+  if (el === hpEl) return;
+  hpHide();
+  if (!el) return;
+  hpEl = el; hpT = setTimeout(() => hpShow(el), 350);
+});
+$('tree').addEventListener('mouseleave', hpHide);
+$('tree').addEventListener('click', hpHide);
+document.addEventListener('scroll', hpHide, true);
+document.addEventListener('keydown', hpHide);
 
 /* ---------- List / grid toggle ---------- */
 function setView(m){
