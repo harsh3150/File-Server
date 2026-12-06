@@ -1,6 +1,7 @@
 import mimetypes
 import os
 import re
+import shutil
 from flask import Flask, request, jsonify, render_template, send_from_directory
 
 app = Flask(__name__)
@@ -74,6 +75,18 @@ def mkdir():
     if not path:
         return jsonify(error="Enter a valid folder name."), 400
     os.makedirs(path, exist_ok=True)
+    return jsonify(ok=True)
+
+
+@app.route("/api/delete", methods=["POST"])
+def delete():
+    path = clean_path((request.get_json(silent=True) or {}).get("path", ""))  # root is rejected here
+    if not path or not os.path.lexists(path):
+        return jsonify(error="That item no longer exists."), 404
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    else:
+        os.remove(path)
     return jsonify(ok=True)
 
 

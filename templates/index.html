@@ -114,6 +114,13 @@
   .view-b pre{align-self:stretch;width:100%;margin:0;padding:18px;font:13px/1.6 var(--mono);white-space:pre-wrap;word-break:break-word;overflow:auto}
   .nop{text-align:center;color:var(--dim);padding:40px}
   .nop .btn{margin-top:14px}
+  .node .act.danger:hover{color:var(--danger);background:var(--hover)}
+  .btn.danger{background:var(--danger);color:#fff;border-color:transparent;font-weight:600}
+  .btn.danger:hover{filter:brightness(1.1)}
+  #confirm{width:min(92vw,420px)}
+  #confirm p{margin:0;padding:18px;color:var(--dim)}
+  #confirm p b{color:var(--ink);font-family:var(--mono);font-size:13px;word-break:break-all}
+  #confirm .dlg-f{justify-content:flex-end}
   [hidden]{display:none!important}
   .foot .btn{margin-left:auto}
   .prog{flex:1;min-width:0;display:none}
@@ -189,6 +196,12 @@
 <dialog id="viewer">
   <div class="dlg-h"><h2 id="vTitle"></h2><a class="btn" id="vDl" href="#">Download</a><button class="x" data-close aria-label="Close preview"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
   <div class="dlg-b view-b" id="vBody"></div>
+</dialog>
+
+<dialog id="confirm">
+  <div class="dlg-h"><h2 id="cTitle" style="font-family:var(--sans);font-size:16px"></h2></div>
+  <p id="cText"></p>
+  <div class="dlg-f"><button class="btn" data-close autofocus>Cancel</button><button class="btn danger" id="cYes">Delete</button></div>
 </dialog>
 
 <div class="toast" id="toast" role="status"></div>
@@ -343,9 +356,9 @@ function renderNodes(nodes, base){
   return '<ul>' + nodes.map(n => {
     const p = base + n.name;
     if (n.type === 'dir') {
-      return `<li><details><summary><div class="node">${ICON.chev}${ICON.folder}<span class="label" title="/${esc(p)}">${esc(n.name)}</span><span class="count">${plural(n.files, 'file')} · ${fmt(n.size)}</span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
+      return `<li><details><summary><div class="node">${ICON.chev}${ICON.folder}<span class="label" title="/${esc(p)}">${esc(n.name)}</span><span class="count">${plural(n.files, 'file')} · ${fmt(n.size)}</span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act danger" data-del="${esc(p)}" data-type="dir" data-files="${n.files}" title="Delete folder" aria-label="Delete folder /${esc(p)}">${ICON.trash}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
     }
-    return `<li><div class="node leaf" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" aria-label="Preview ${esc(n.name)}">${ICON.file}<span class="label" title="/${esc(p)}">${esc(n.name)}</span><span class="count">${fmt(n.size)}</span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a></div></li>`;
+    return `<li><div class="node leaf" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" aria-label="Preview ${esc(n.name)}">${ICON.file}<span class="label" title="/${esc(p)}">${esc(n.name)}</span><span class="count">${fmt(n.size)}</span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a><button class="act danger" data-del="${esc(p)}" data-type="file" title="Delete file" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></li>`;
   }).join('') + '</ul>';
 }
 
@@ -425,19 +438,44 @@ async function openView(p, size){
 }
 $('tree').addEventListener('click', e => {
   if (e.target.closest('a.dl')) return;
+  const d = e.target.closest('[data-del]');
+  if (d) { e.preventDefault(); return askDelete(d.dataset); }
   const a = e.target.closest('.act[data-dest]');
   if (a) { e.preventDefault(); setDest(a.dataset.dest); return toast('Uploads will be saved to /' + a.dataset.dest); }
   const v = e.target.closest('[data-view]'); if (v) openView(v.dataset.view, +v.dataset.size);
 });
 $('tree').addEventListener('keydown', e => {
   const v = e.target.closest('[data-view]');
-  if (v && e.key === 'Enter') openView(v.dataset.view, +v.dataset.size);
+  if (v && e.target === v && e.key === 'Enter') openView(v.dataset.view, +v.dataset.size);
 });
 $('viewer').addEventListener('close', () => { $('vBody').innerHTML = ''; });
 document.addEventListener('click', e => {
   const c = e.target.closest('[data-close]'); if (c) return c.closest('dialog').close();
   if (e.target.tagName === 'DIALOG') e.target.close(); // click on backdrop
 });
+
+/* ---------- Delete ---------- */
+ICON.trash = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6m4-6v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
+let delPath = '';
+function askDelete(ds){
+  delPath = ds.del;
+  const isDir = ds.type === 'dir';
+  $('cTitle').textContent = isDir ? 'Delete this folder?' : 'Delete this file?';
+  $('cText').innerHTML = `<b>/${esc(delPath)}</b> ` + (isDir
+    ? `and everything inside it (${plural(+ds.files, 'file')}) will be permanently deleted.`
+    : 'will be permanently deleted.') + ' This can’t be undone.';
+  $('confirm').showModal();
+}
+$('cYes').onclick = async () => {
+  const p = delPath; $('cYes').disabled = true;
+  try {
+    const r = await fetch('/api/delete', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({path: p})});
+    if (!r.ok) throw new Error((await r.json()).error);
+    if (dest === p || dest.startsWith(p + '/')) setDest(''); // target folder is gone
+    toast('Deleted /' + p); await loadTree();
+  } catch (err) { toast(err.message || 'Could not delete. Try again.'); }
+  $('cYes').disabled = false; $('confirm').close();
+};
 
 renderStaged(); loadTree();
 </script>
