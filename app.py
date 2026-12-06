@@ -2,7 +2,9 @@ import mimetypes
 import os
 import re
 import shutil
-from flask import Flask, request, jsonify, render_template, send_from_directory
+import tempfile
+import zipfile
+from flask import Flask, request, jsonify, render_template, send_file, send_from_directory
 
 app = Flask(__name__)
 UPLOAD_FOLDER = os.path.abspath("uploads")
@@ -48,25 +50,73 @@ def tree():
     return jsonify(build_tree(UPLOAD_FOLDER))
 
 
+def unique_path(full):
+    """report.pdf -> report (1).pdf, report (2).pdf, ..."""
+    base, ext = os.path.splitext(full)
+    n = 1
+    while os.path.exists(f"{base} ({n}){ext}"):
+        n += 1
+    return f"{base} ({n}){ext}"
+
+
 @app.route("/api/upload", methods=["POST"])
 def upload():
     files = request.files.getlist("files")
     paths = request.form.getlist("paths")
+    dest_dir = request.form.get("dest", "")  # folder to save into, relative to root
+    mode = request.form.get("conflict", "replace")  # replace | rename | skip
     if not files:
         return jsonify(error="No files received."), 400
 
-    dest_dir = request.form.get("dest", "")  # folder to save into, relative to root
-    saved, skipped = 0, []
+    results = []
     for i, f in enumerate(files):
         rel = paths[i] if i < len(paths) else f.filename
         dest = clean_path(f"{dest_dir}/{rel}")
         if not dest:
-            skipped.append(rel)
+            results.append({"path": rel, "status": "invalid", "error": "Invalid file path."})
             continue
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        f.save(dest)
-        saved += 1
-    return jsonify(saved=saved, skipped=skipped)
+        if os.path.isdir(dest):
+            results.append({"path": rel, "status": "invalid", "error": "A folder with this name already exists."})
+            continue
+        if os.path.exists(dest):
+            if mode == "skip":
+                results.append({"path": rel, "status": "skipped"})
+                continue
+            if mode == "rename":
+                dest = unique_path(dest)
+        try:
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            f.save(dest)
+        except OSError:
+            results.append({"path": rel, "status": "error", "error": "Could not save this file."})
+            continue
+        results.append({"path": rel, "status": "saved", "as": os.path.basename(dest)})
+    return jsonify(results=results)
+
+
+@app.route("/api/zip", methods=["POST"])
+def zip_download():
+    """Zip one or more files/folders. Written to a temp file on disk, so memory stays low."""
+    items = [p for p in (clean_path(x) for x in request.form.getlist("p")) if p and os.path.lexists(p)]
+    items = [p for p in items if not any(o != p and p.startswith(o + os.sep) for o in items)]
+    if not items:
+        return jsonify(error="Nothing to download."), 404
+    tmp = tempfile.TemporaryFile()
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        for item in items:
+            parent = os.path.dirname(item)
+            if os.path.isdir(item):
+                for root, dirs, fs in os.walk(item):
+                    rel_root = os.path.relpath(root, parent)
+                    if not dirs and not fs:
+                        z.writestr(rel_root.replace(os.sep, "/") + "/", "")  # keep empty folders
+                    for name in fs:
+                        z.write(os.path.join(root, name), os.path.join(rel_root, name))
+            else:
+                z.write(item, os.path.basename(item))
+    tmp.seek(0)
+    name = (os.path.basename(items[0]) if len(items) == 1 else "download") + ".zip"
+    return send_file(tmp, mimetype="application/zip", as_attachment=True, download_name=name)
 
 
 @app.route("/api/mkdir", methods=["POST"])
@@ -80,14 +130,20 @@ def mkdir():
 
 @app.route("/api/delete", methods=["POST"])
 def delete():
-    path = clean_path((request.get_json(silent=True) or {}).get("path", ""))  # root is rejected here
-    if not path or not os.path.lexists(path):
+    data = request.get_json(silent=True) or {}
+    deleted = 0
+    for raw in data.get("paths") or [data.get("path", "")]:
+        path = clean_path(raw)  # the root folder is rejected here
+        if not path or not os.path.lexists(path):
+            continue
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
+        deleted += 1
+    if not deleted:
         return jsonify(error="That item no longer exists."), 404
-    if os.path.isdir(path) and not os.path.islink(path):
-        shutil.rmtree(path)
-    else:
-        os.remove(path)
-    return jsonify(ok=True)
+    return jsonify(ok=True, deleted=deleted)
 
 
 @app.route("/view/<path:filepath>")
@@ -110,4 +166,4 @@ def download(filepath):
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=True)  # 0.0.0.0 makes it accessible over LAN
+    app.run(host="0.0.0.0", port=5000, debug=False)  # debug=True starts a 2nd reloader process (double memory)

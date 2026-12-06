@@ -121,6 +121,34 @@
   #confirm p{margin:0;padding:18px;color:var(--dim)}
   #confirm p b{color:var(--ink);font-family:var(--mono);font-size:13px;word-break:break-all}
   #confirm .dlg-f{justify-content:flex-end}
+  .search{display:flex;align-items:center;gap:10px;padding:10px 20px;border-bottom:1px solid var(--line)}
+  .search .ic{color:var(--dim)}
+  .search input{flex:1;min-width:0;border:0;background:none;color:var(--ink);font:inherit;outline:none}
+  .search:focus-within{box-shadow:inset 0 -2px 0 var(--accent)}
+  .bulk{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 20px;background:var(--accent-soft);border-bottom:1px solid var(--line);font-weight:600;color:var(--accent)}
+  .bulk .tools{gap:8px;flex-wrap:wrap}
+  .chk{width:16px;height:16px;flex:none;margin:0;accent-color:var(--accent);cursor:pointer}
+  .node.picked{background:var(--accent-soft)}
+  .tree .chk{display:none}
+  .tree.selecting .chk{display:block}
+  .node.leaf{padding-left:32px}
+  .tree.selecting .node.leaf{padding-left:8px}
+  .tree.selecting .leaf .chk+.ic{margin-left:24px}
+  .btn.ghost[aria-pressed=true]{background:var(--accent-soft);color:var(--accent)}
+  mark{background:color-mix(in srgb,var(--folder) 45%,transparent);color:inherit;border-radius:3px;padding:0 1px}
+  .mini{display:none;height:3px;border-radius:9px;background:var(--line);margin-top:5px;overflow:hidden}
+  .mini i{display:block;height:100%;width:0;background:var(--accent)}
+  .row.uploading .mini{display:block}
+  .st{display:inline-flex;align-items:center;gap:4px;max-width:150px;font-size:12.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+  .st .ic{width:14px;height:14px}
+  .row.uploading .st{color:var(--ink)}
+  .row.done .st{color:var(--accent)}
+  .row.error .st{color:var(--danger)}
+  .retry{border:0;background:none;padding:0;color:var(--danger);font:inherit;text-decoration:underline;cursor:pointer}
+  #dup{width:min(92vw,480px)}
+  #dup p{margin:0;padding:16px 18px 0;color:var(--dim)}
+  #dup pre{margin:12px 18px;padding:10px 12px;background:var(--bg);border-radius:10px;font:12px/1.6 var(--mono);max-height:150px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+  #dup .dlg-f{justify-content:flex-end;flex-wrap:wrap}
   [hidden]{display:none!important}
   .foot .btn{margin-left:auto}
   .prog{flex:1;min-width:0;display:none}
@@ -178,9 +206,16 @@
       <div class="card-h">
         <div><h2>Stored files</h2><small id="summary"></small></div>
         <div class="tools">
+          <button class="btn ghost" id="selToggle" aria-pressed="false">Select</button>
+          <button class="btn ghost" id="selAll" hidden>Select all</button>
           <button class="btn ghost" id="expandAll">Expand all</button>
           <button class="btn ghost" id="collapseAll">Collapse all</button>
         </div>
+      </div>
+      <div class="search"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="q" type="search" placeholder="Search files and folders  (press / )" aria-label="Search files and folders" autocomplete="off"></div>
+      <div class="bulk" id="bulk" hidden>
+        <span id="bulkCount"></span>
+        <div class="tools"><button class="btn" id="bZip">Download ZIP</button><button class="btn danger" id="bDel">Delete</button><button class="btn ghost" id="bClear">Clear</button></div>
       </div>
       <div class="tree" id="tree"></div>
     </section>
@@ -196,6 +231,13 @@
 <dialog id="viewer">
   <div class="dlg-h"><h2 id="vTitle"></h2><a class="btn" id="vDl" href="#">Download</a><button class="x" data-close aria-label="Close preview"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
   <div class="dlg-b view-b" id="vBody"></div>
+</dialog>
+
+<dialog id="dup">
+  <div class="dlg-h"><h2 id="dupTitle" style="font-family:var(--sans);font-size:16px"></h2></div>
+  <p>Choose what to do with them. “Keep both” saves the new file as “name (1)”.</p>
+  <pre id="dupList"></pre>
+  <div class="dlg-f"><button class="btn ghost" data-close>Cancel</button><button class="btn" data-mode="skip">Skip existing</button><button class="btn" data-mode="rename">Keep both</button><button class="btn primary" data-mode="replace">Replace</button></div>
 </dialog>
 
 <dialog id="confirm">
@@ -225,28 +267,50 @@ let staged = new Map(); // path -> {file, path}
 function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200); }
 
 /* ---------- Staging ---------- */
+const isPending = i => i.status === 'queued' || i.status === 'error';
+const rows = new Map(); // path -> <li>
+
 function stage(items){
   if (uploading) return toast('Wait for the current upload to finish.');
-  for (const it of items) staged.set(it.path, it);
+  for (const [k, it] of staged) if (it.status === 'done' || it.status === 'skipped') staged.delete(k); // clear finished rows
+  for (const {file, path} of items) staged.set(path, {file, path, status: 'queued', loaded: 0});
   renderStaged();
 }
 
+function paintRow(it){
+  const li = rows.get(it.path); if (!li) return;
+  li.className = 'row ' + it.status;
+  const pct = it.file.size ? Math.floor(it.loaded / it.file.size * 100) : 100;
+  li.querySelector('.mini i').style.width = pct + '%';
+  const st = li.querySelector('.st');
+  st.title = it.note || it.error || '';
+  st.innerHTML = it.status === 'uploading' ? pct + '%'
+    : it.status === 'done' ? ICON.check + esc(it.note || 'Uploaded')
+    : it.status === 'error' ? `<button class="retry">Failed · Retry</button>`
+    : it.status === 'skipped' ? esc(it.note || 'Skipped') : 'Queued';
+}
+
 function renderStaged(){
-  const items = [...staged.values()];
+  const items = [...staged.values()], todo = items.filter(isPending);
   $('staged').classList.toggle('show', items.length > 0);
-  const total = items.reduce((s, i) => s + i.file.size, 0);
-  $('stagedTitle').textContent = `${plural(items.length, 'file')} · ${fmt(total)}`;
-  $('upload').disabled = !items.length;
+  $('stagedTitle').textContent = todo.length ? `${plural(todo.length, 'file')} · ${fmt(todo.reduce((s, i) => s + i.file.size, 0))} ready` : `${plural(items.length, 'file')} processed`;
+  $('upload').disabled = !todo.length;
+  $('upload').textContent = todo.length && todo.every(i => i.status === 'error') ? 'Retry failed' : 'Upload';
   $('list').innerHTML = items.map(({file, path}) => {
     const i = path.lastIndexOf('/');
     const dir = '/' + (dest ? dest + '/' : '') + (i > -1 ? path.slice(0, i + 1) : '');
-    return `<li class="row">${ICON.file}<div class="meta"><div class="name">${esc(path.slice(i + 1))}</div><div class="dir">${esc(dir)}</div></div><span class="size">${fmt(file.size)}</span><button class="x" data-path="${esc(path)}" aria-label="Remove ${esc(path)}">${ICON.x}</button></li>`;
+    return `<li class="row" data-path="${esc(path)}">${ICON.file}<div class="meta"><div class="name">${esc(path.slice(i + 1))}</div><div class="dir">${esc(dir)}</div><div class="mini"><i></i></div></div><span class="size">${fmt(file.size)}</span><span class="st"></span><button class="x" aria-label="Remove ${esc(path)}">${ICON.x}</button></li>`;
   }).join('');
+  rows.clear();
+  for (const li of $('list').children) rows.set(li.dataset.path, li);
+  items.forEach(paintRow);
 }
 
 $('list').addEventListener('click', e => {
-  const b = e.target.closest('.x'); if (!b) return;
-  staged.delete(b.dataset.path); renderStaged();
+  const li = e.target.closest('.row'), it = li && staged.get(li.dataset.path);
+  if (!it || uploading) return;
+  if (e.target.closest('.x')) { staged.delete(it.path); renderStaged(); }
+  else if (e.target.closest('.retry')) startRun([it], lastMode);
 });
 $('clear').onclick = () => { staged.clear(); renderStaged(); };
 
@@ -284,8 +348,9 @@ drop.addEventListener('drop', async e => {
 window.addEventListener('dragover', e => e.preventDefault());
 window.addEventListener('drop', e => e.preventDefault());
 
-/* ---------- Upload ---------- */
-let uploading = false, activeXhr = null;
+/* ---------- Upload (one request per file, 3 at a time) ---------- */
+let uploading = false, lastMode = 'replace', cancelled = false, dupItems = [];
+const xhrs = new Set();
 const dur = s => {
   s = Math.max(1, Math.round(s));
   if (s < 60) return s + ' s';
@@ -300,48 +365,89 @@ function setUploading(on){
   $('stats').textContent = on ? 'Starting…' : '';
   if (!on) document.title = 'File Server';
 }
-$('cancel').onclick = () => activeXhr && activeXhr.abort();
+$('cancel').onclick = () => { cancelled = true; xhrs.forEach(x => x.abort()); };
+
+const serverPath = p => (dest ? dest + '/' : '') + p;
+const conflictsFor = items => items.filter(i => findNode(serverPath(i.path))?.type === 'file');
 
 $('upload').onclick = () => {
-  const items = [...staged.values()]; if (!items.length) return;
-  const fd = new FormData();
-  for (const {file, path} of items) { fd.append('files', file, file.name); fd.append('paths', path); }
-  fd.append('dest', dest);
+  const items = [...staged.values()].filter(isPending); if (!items.length) return;
+  const dups = conflictsFor(items);
+  if (!dups.length) return startRun(items, 'replace');
+  dupItems = items;
+  $('dupTitle').textContent = dups.length === 1 ? '1 file already exists here' : `${dups.length} files already exist here`;
+  $('dupList').textContent = dups.slice(0, 6).map(i => '/' + serverPath(i.path)).join('\n') + (dups.length > 6 ? `\n…and ${dups.length - 6} more` : '');
+  $('dup').showModal();
+};
+$('dup').addEventListener('click', e => {
+  const b = e.target.closest('[data-mode]'); if (!b) return;
+  $('dup').close();
+  let items = dupItems;
+  if (b.dataset.mode === 'skip') {
+    const hit = new Set(conflictsFor(items));
+    hit.forEach(i => { i.status = 'skipped'; i.note = 'Already exists'; });
+    items = items.filter(i => !hit.has(i));
+  }
+  startRun(items, b.dataset.mode);
+});
 
-  const totalBytes = items.reduce((s, i) => s + i.file.size, 0) || 1;
-  let run = 0; const ends = items.map(i => (run += i.file.size));
+async function startRun(items, mode){
+  if (!items.length) return renderStaged();
+  lastMode = mode; cancelled = false;
+  items.forEach(i => { i.status = 'queued'; i.loaded = 0; i.error = ''; i.note = ''; });
+  renderStaged(); setUploading(true);
+
+  const total = items.reduce((s, i) => s + i.file.size, 0) || 1;
   const t0 = performance.now(); let lastT = t0, lastB = 0, speed = 0;
-  const xhr = activeXhr = new XMLHttpRequest();
-  setUploading(true);
+  const doneBytes = () => items.reduce((s, i) => s + (i.status === 'error' ? i.file.size : i.loaded), 0);
 
-  xhr.upload.onprogress = e => {
-    if (!e.lengthComputable) return;
-    const frac = e.loaded / e.total, done = frac * totalBytes, now = performance.now();
-    if (now - lastT >= 400) { // smoothed speed, so the estimate doesn't jump around
-      const inst = (done - lastB) / ((now - lastT) / 1000);
-      speed = speed ? speed * 0.7 + inst * 0.3 : inst; lastT = now; lastB = done;
-    }
-    const k = ends.findIndex(x => x > done), cur = k < 0 ? items.length : k + 1;
-    const pct = Math.floor(frac * 100);
+  const paint = () => { // overall progress, speed and time left (smoothed)
+    const d = Math.min(doneBytes(), total), now = performance.now(), dt = (now - lastT) / 1000;
+    if (dt > 0) { const inst = (d - lastB) / dt; speed = speed ? speed * 0.7 + inst * 0.3 : inst; lastT = now; lastB = d; }
+    const pct = Math.floor(d / total * 100), fin = items.filter(i => i.status === 'done' || i.status === 'error').length;
+    const eta = d >= total ? 'Finishing up…' : speed > 0 && now - t0 > 1500 ? '≈ ' + dur((total - d) / speed) + ' left' : 'Estimating time…';
     $('barFill').style.width = pct + '%';
     document.title = pct + '% · File Server';
-    const eta = frac >= 1 ? 'Finishing up…' : speed ? '≈ ' + dur((totalBytes - done) / speed) + ' left' : 'Estimating time…';
-    $('stats').innerHTML = `<b>${pct}%</b> · ${fmt(Math.round(done))} of ${fmt(totalBytes)}${speed ? ' · ' + fmt(Math.round(speed)) + '/s' : ''} · ${eta}<span class="cur">File ${cur} of ${items.length}: ${esc(items[cur - 1].path)}</span>`;
+    $('stats').innerHTML = `<b>${pct}%</b> · ${fmt(Math.round(d))} of ${fmt(total)}${now - t0 > 1500 ? ' · ' + fmt(Math.round(speed)) + '/s' : ''} · ${eta}<span class="cur">${fin} of ${items.length} files done</span>`;
   };
-  xhr.onload = () => {
-    setUploading(false);
-    let r = {}; try { r = JSON.parse(xhr.responseText); } catch {}
-    if (xhr.status === 200) {
-      toast(`Uploaded ${plural(r.saved, 'file')} in ${dur((performance.now() - t0) / 1000)}` + (r.skipped?.length ? `, skipped ${r.skipped.length} with invalid paths` : ''));
-      staged.clear(); renderStaged(); loadTree();
-    } else toast(r.error || 'Upload failed. Try again.');
-  };
-  xhr.onerror = () => { setUploading(false); toast('Connection lost. Try again.'); };
-  xhr.onabort = () => { setUploading(false); toast('Upload cancelled. Your files are still listed.'); };
-  xhr.open('POST', '/api/upload'); xhr.send(fd);
-};
+  const timer = setInterval(paint, 300);
 
-/* ---------- Server tree ---------- */
+  const send = it => new Promise(res => {
+    const fd = new FormData();
+    fd.append('files', it.file, it.file.name); fd.append('paths', it.path); fd.append('dest', dest); fd.append('conflict', mode);
+    const xhr = new XMLHttpRequest(); xhrs.add(xhr);
+    const fin = () => { xhrs.delete(xhr); paintRow(it); res(); };
+    it.status = 'uploading'; paintRow(it);
+    xhr.upload.onprogress = e => { if (e.lengthComputable) { it.loaded = e.loaded / e.total * it.file.size; paintRow(it); } };
+    xhr.onload = () => {
+      let r = {}; try { r = JSON.parse(xhr.responseText); } catch {}
+      const f = (r.results || [])[0];
+      if (xhr.status === 200 && f && f.status === 'saved') {
+        it.status = 'done'; it.loaded = it.file.size;
+        if (f.as !== it.path.split('/').pop()) it.note = 'Saved as ' + f.as;
+      } else if (f && f.status === 'skipped') { it.status = 'skipped'; it.note = 'Already exists'; }
+      else { it.status = 'error'; it.error = r.error || (f && f.error) || 'Upload failed'; }
+      fin();
+    };
+    xhr.onerror = () => { it.status = 'error'; it.error = 'Connection lost'; fin(); };
+    xhr.onabort = () => { it.status = 'queued'; it.loaded = 0; fin(); };
+    xhr.open('POST', '/api/upload'); xhr.send(fd);
+  });
+
+  let next = 0;
+  const worker = async () => { while (!cancelled && next < items.length) await send(items[next++]); };
+  await Promise.all(Array.from({length: Math.min(3, items.length)}, worker));
+
+  clearInterval(timer); setUploading(false);
+  const n = s => items.filter(i => i.status === s).length;
+  toast(cancelled ? `Upload cancelled. ${plural(n('done'), 'file')} saved before stopping.`
+    : `Uploaded ${plural(n('done'), 'file')} in ${dur((performance.now() - t0) / 1000)}` + (n('error') ? `, ${n('error')} failed` : '') + (n('skipped') ? `, ${n('skipped')} skipped` : ''));
+  await loadTree(); renderStaged();
+}
+
+/* ---------- Server tree: search, selection, ZIP ---------- */
+let q = '', selecting = false;
+const selected = new Set();
 function stats(nodes){
   let files = 0, size = 0;
   for (const n of nodes) {
@@ -351,30 +457,98 @@ function stats(nodes){
   return {files, size};
 }
 const href = p => '/download/' + p.split('/').map(encodeURIComponent).join('/');
+const outermost = ps => ps.filter(p => !ps.some(o => o !== p && p.startsWith(o + '/'))); // drop items inside a selected folder
+const hl = name => {
+  const i = q ? name.toLowerCase().indexOf(q) : -1;
+  return i < 0 ? esc(name) : esc(name.slice(0, i)) + '<mark>' + esc(name.slice(i, i + q.length)) + '</mark>' + esc(name.slice(i + q.length));
+};
+function findNode(path){
+  let list = treeData, node = null;
+  for (const part of path.split('/')) { node = (list || []).find(n => n.name === part); if (!node) return null; list = node.children; }
+  return node;
+}
+function filt(nodes){ // keep matches and their parents; a matching folder keeps all its contents
+  const out = [];
+  for (const n of nodes) {
+    if (n.name.toLowerCase().includes(q)) out.push(n);
+    else if (n.type === 'dir') { const kids = filt(n.children); if (kids.length) out.push({...n, children: kids}); }
+  }
+  return out;
+}
+function collect(nodes, base, out){
+  for (const n of nodes) {
+    const p = base + n.name;
+    if (!q || n.name.toLowerCase().includes(q)) out.push(p); else if (n.children) collect(n.children, p + '/', out);
+  }
+}
+const chk = p => `<input type="checkbox" class="chk" data-sel="${esc(p)}" aria-label="Select /${esc(p)}"${selected.has(p) ? ' checked' : ''}>`;
 
 function renderNodes(nodes, base){
   return '<ul>' + nodes.map(n => {
-    const p = base + n.name;
+    const p = base + n.name, pk = selected.has(p) ? ' picked' : '';
     if (n.type === 'dir') {
-      return `<li><details><summary><div class="node">${ICON.chev}${ICON.folder}<span class="label" title="/${esc(p)}">${esc(n.name)}</span><span class="count">${plural(n.files, 'file')} · ${fmt(n.size)}</span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act danger" data-del="${esc(p)}" data-type="dir" data-files="${n.files}" title="Delete folder" aria-label="Delete folder /${esc(p)}">${ICON.trash}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
+      return `<li><details${q ? ' open' : ''}><summary><div class="node${pk}">${chk(p)}${ICON.chev}${ICON.folder}<span class="label" title="/${esc(p)}">${hl(n.name)}</span><span class="count">${plural(n.files, 'file')} · ${fmt(n.size)}</span><button class="act" data-dest="${esc(p)}" title="Save uploads here" aria-label="Save uploads to /${esc(p)}">${ICON.addf}</button><button class="act" data-zip="${esc(p)}" title="Download as ZIP" aria-label="Download /${esc(p)} as ZIP">${ICON.dl}</button><button class="act danger" data-del="${esc(p)}" title="Delete folder" aria-label="Delete folder /${esc(p)}">${ICON.trash}</button></div></summary>${n.children.length ? renderNodes(n.children, p + '/') : '<div class="empty" style="padding:8px 0 8px 26px;text-align:left">Empty folder</div>'}</details></li>`;
     }
-    return `<li><div class="node leaf" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" aria-label="Preview ${esc(n.name)}">${ICON.file}<span class="label" title="/${esc(p)}">${esc(n.name)}</span><span class="count">${fmt(n.size)}</span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a><button class="act danger" data-del="${esc(p)}" data-type="file" title="Delete file" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></li>`;
+    return `<li><div class="node leaf${pk}" data-view="${esc(p)}" data-size="${n.size}" tabindex="0" role="button" aria-label="Preview ${esc(n.name)}">${chk(p)}${ICON.file}<span class="label" title="/${esc(p)}">${hl(n.name)}</span><span class="count">${fmt(n.size)}</span><button class="act" title="Preview" aria-label="Preview ${esc(n.name)}">${ICON.eye}</button><a class="dl" href="${href(p)}" aria-label="Download ${esc(n.name)}" title="Download">${ICON.dl}</a><button class="act danger" data-del="${esc(p)}" title="Delete file" aria-label="Delete /${esc(p)}">${ICON.trash}</button></div></li>`;
   }).join('') + '</ul>';
 }
 
-async function loadTree(){
-  const nodes = treeData = await (await fetch('/api/tree')).json();
-  const s = stats(nodes);
-  $('summary').textContent = s.files ? `${plural(s.files, 'file')} · ${fmt(s.size)}` : '';
-  if (!nodes.length) { $('tree').innerHTML = '<div class="empty">Nothing here yet. Upload a file or folder to get started.</div>'; return; }
+function updateBulk(){
+  $('bulk').hidden = !selected.size;
+  $('bulkCount').textContent = plural(selected.size, 'item') + ' selected';
+}
+function render(){
+  const full = stats(treeData), nodes = q ? filt(treeData) : treeData, shown = q ? stats(nodes) : full;
+  $('summary').textContent = !treeData.length ? '' : q ? `${shown.files} of ${plural(full.files, 'file')} shown` : `${plural(full.files, 'file')} · ${fmt(full.size)}`;
+  updateBulk();
+  if (!treeData.length) { $('tree').innerHTML = '<div class="empty">Nothing here yet. Upload a file or folder to get started.</div>'; return; }
+  if (!nodes.length) { $('tree').innerHTML = `<div class="empty">No files or folders match “${esc(q)}”.</div>`; return; }
   $('tree').innerHTML = `<details open><summary><div class="node">${ICON.chev}${ICON.folder}<span class="label"><b>/</b></span><span class="count">root</span></div></summary>${renderNodes(nodes, '')}</details>`;
 }
+async function loadTree(){
+  treeData = await (await fetch('/api/tree')).json();
+  for (const p of [...selected]) if (!findNode(p)) selected.delete(p);
+  render();
+}
+function downloadZip(paths){
+  const f = document.createElement('form');
+  f.method = 'POST'; f.action = '/api/zip'; f.hidden = true;
+  for (const p of paths) { const i = document.createElement('input'); i.type = 'hidden'; i.name = 'p'; i.value = p; f.append(i); }
+  document.body.append(f); f.submit(); setTimeout(() => f.remove(), 1000);
+  toast('Preparing your ZIP…');
+}
+
+$('q').addEventListener('input', e => { q = e.target.value.trim().toLowerCase(); render(); });
+document.addEventListener('keydown', e => {
+  if (e.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $('q').focus(); }
+});
+$('tree').addEventListener('change', e => {
+  const c = e.target.closest('.chk'); if (!c) return;
+  c.checked ? selected.add(c.dataset.sel) : selected.delete(c.dataset.sel);
+  c.closest('.node').classList.toggle('picked', c.checked); updateBulk();
+});
+function setSelecting(on){
+  selecting = on;
+  $('tree').classList.toggle('selecting', on);
+  $('selToggle').textContent = on ? 'Done' : 'Select';
+  $('selToggle').setAttribute('aria-pressed', on);
+  $('selAll').hidden = !on;
+  if (!on) selected.clear();
+  render();
+}
+$('selToggle').onclick = () => setSelecting(!selecting);
+$('selAll').onclick = () => { const out = []; collect(q ? filt(treeData) : treeData, '', out); out.forEach(p => selected.add(p)); render(); };
+$('bClear').onclick = () => { selected.clear(); render(); };
+$('bZip').onclick = () => downloadZip(outermost([...selected]));
+$('bDel').onclick = () => askDelete(outermost([...selected]));
+
 const setAll = open => document.querySelectorAll('#tree details').forEach((d, i) => { d.open = i === 0 ? true : open; });
 $('expandAll').onclick = () => setAll(true);
 $('collapseAll').onclick = () => setAll(false);
 
 /* ---------- Destination folder picker ---------- */
 ICON.eye = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+ICON.zip = ICON.dl;
 ICON.addf = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v10m-5-5h10"/><path d="M4 20h16"/></svg>';
 let treeData = [], sel = '';
 
@@ -437,12 +611,16 @@ async function openView(p, size){
   if (!$('viewer').open) $('viewer').showModal();
 }
 $('tree').addEventListener('click', e => {
-  if (e.target.closest('a.dl')) return;
+  if (e.target.closest('a.dl, .chk')) return;
   const d = e.target.closest('[data-del]');
-  if (d) { e.preventDefault(); return askDelete(d.dataset); }
+  if (d) { e.preventDefault(); return askDelete([d.dataset.del]); }
+  const z = e.target.closest('[data-zip]');
+  if (z) { e.preventDefault(); return downloadZip([z.dataset.zip]); }
   const a = e.target.closest('.act[data-dest]');
   if (a) { e.preventDefault(); setDest(a.dataset.dest); return toast('Uploads will be saved to /' + a.dataset.dest); }
-  const v = e.target.closest('[data-view]'); if (v) openView(v.dataset.view, +v.dataset.size);
+  const v = e.target.closest('[data-view]');
+  if (v && selecting && !e.target.closest('.act')) return v.querySelector('.chk').click(); // select mode: a click selects
+  if (v) openView(v.dataset.view, +v.dataset.size);
 });
 $('tree').addEventListener('keydown', e => {
   const v = e.target.closest('[data-view]');
@@ -454,25 +632,32 @@ document.addEventListener('click', e => {
   if (e.target.tagName === 'DIALOG') e.target.close(); // click on backdrop
 });
 
-/* ---------- Delete ---------- */
+/* ---------- Delete (one or many) ---------- */
 ICON.trash = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6m4-6v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
-let delPath = '';
-function askDelete(ds){
-  delPath = ds.del;
-  const isDir = ds.type === 'dir';
-  $('cTitle').textContent = isDir ? 'Delete this folder?' : 'Delete this file?';
-  $('cText').innerHTML = `<b>/${esc(delPath)}</b> ` + (isDir
-    ? `and everything inside it (${plural(+ds.files, 'file')}) will be permanently deleted.`
-    : 'will be permanently deleted.') + ' This can’t be undone.';
+ICON.check = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>';
+let delPaths = [];
+function askDelete(paths){
+  delPaths = paths;
+  const nodes = paths.map(findNode).filter(Boolean);
+  const files = nodes.reduce((s, n) => s + (n.type === 'dir' ? n.files : 1), 0);
+  if (paths.length === 1) {
+    const dir = nodes[0] && nodes[0].type === 'dir';
+    $('cTitle').textContent = dir ? 'Delete this folder?' : 'Delete this file?';
+    $('cText').innerHTML = `<b>/${esc(paths[0])}</b> ` + (dir ? `and everything inside it (${plural(files, 'file')}) will be permanently deleted.` : 'will be permanently deleted.') + ' This can’t be undone.';
+  } else {
+    $('cTitle').textContent = `Delete ${paths.length} items?`;
+    $('cText').textContent = `${plural(paths.length, 'selected item')} (${plural(files, 'file')} in total) will be permanently deleted. This can’t be undone.`;
+  }
   $('confirm').showModal();
 }
 $('cYes').onclick = async () => {
-  const p = delPath; $('cYes').disabled = true;
+  const ps = delPaths; $('cYes').disabled = true;
   try {
-    const r = await fetch('/api/delete', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({path: p})});
+    const r = await fetch('/api/delete', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({paths: ps})});
     if (!r.ok) throw new Error((await r.json()).error);
-    if (dest === p || dest.startsWith(p + '/')) setDest(''); // target folder is gone
-    toast('Deleted /' + p); await loadTree();
+    ps.forEach(p => selected.delete(p));
+    if (ps.some(p => dest === p || dest.startsWith(p + '/'))) setDest(''); // target folder is gone
+    toast(ps.length === 1 ? 'Deleted /' + ps[0] : `Deleted ${ps.length} items`); await loadTree();
   } catch (err) { toast(err.message || 'Could not delete. Try again.'); }
   $('cYes').disabled = false; $('confirm').close();
 };
