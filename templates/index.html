@@ -114,6 +114,13 @@
   .view-b pre{align-self:stretch;width:100%;margin:0;padding:18px;font:13px/1.6 var(--mono);white-space:pre-wrap;word-break:break-word;overflow:auto}
   .nop{text-align:center;color:var(--dim);padding:40px}
   .nop .btn{margin-top:14px}
+  [hidden]{display:none!important}
+  .foot .btn{margin-left:auto}
+  .prog{flex:1;min-width:0;display:none}
+  .prog.on{display:block}
+  .stats{margin-top:8px;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
+  .stats b{color:var(--ink)}
+  .stats .cur{display:block;margin-top:2px;font:12px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -152,7 +159,8 @@
         </div>
         <ul class="list" id="list"></ul>
         <div class="foot">
-          <div class="bar" id="bar"><i id="barFill"></i></div>
+          <div class="prog" id="prog"><div class="bar on"><i id="barFill"></i></div><div class="stats" id="stats" aria-live="polite"></div></div>
+          <button class="btn" id="cancel" hidden>Cancel</button>
           <button class="btn primary" id="upload">Upload</button>
         </div>
       </div>
@@ -205,6 +213,7 @@ function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add(
 
 /* ---------- Staging ---------- */
 function stage(items){
+  if (uploading) return toast('Wait for the current upload to finish.');
   for (const it of items) staged.set(it.path, it);
   renderStaged();
 }
@@ -263,23 +272,59 @@ window.addEventListener('dragover', e => e.preventDefault());
 window.addEventListener('drop', e => e.preventDefault());
 
 /* ---------- Upload ---------- */
+let uploading = false, activeXhr = null;
+const dur = s => {
+  s = Math.max(1, Math.round(s));
+  if (s < 60) return s + ' s';
+  if (s < 3600) return Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0') + ' s';
+  return Math.floor(s / 3600) + ' h ' + String(Math.floor(s % 3600 / 60)).padStart(2, '0') + ' min';
+};
+function setUploading(on){
+  uploading = on;
+  $('prog').classList.toggle('on', on);
+  $('cancel').hidden = !on; $('upload').hidden = on; $('clear').disabled = on;
+  $('barFill').style.width = '0';
+  $('stats').textContent = on ? 'Starting…' : '';
+  if (!on) document.title = 'Drop box';
+}
+$('cancel').onclick = () => activeXhr && activeXhr.abort();
+
 $('upload').onclick = () => {
   const items = [...staged.values()]; if (!items.length) return;
   const fd = new FormData();
   for (const {file, path} of items) { fd.append('files', file, file.name); fd.append('paths', path); }
   fd.append('dest', dest);
-  const xhr = new XMLHttpRequest();
-  $('upload').disabled = true; $('bar').classList.add('on'); $('barFill').style.width = '0';
-  xhr.upload.onprogress = e => { if (e.lengthComputable) $('barFill').style.width = (e.loaded / e.total * 100) + '%'; };
+
+  const totalBytes = items.reduce((s, i) => s + i.file.size, 0) || 1;
+  let run = 0; const ends = items.map(i => (run += i.file.size));
+  const t0 = performance.now(); let lastT = t0, lastB = 0, speed = 0;
+  const xhr = activeXhr = new XMLHttpRequest();
+  setUploading(true);
+
+  xhr.upload.onprogress = e => {
+    if (!e.lengthComputable) return;
+    const frac = e.loaded / e.total, done = frac * totalBytes, now = performance.now();
+    if (now - lastT >= 400) { // smoothed speed, so the estimate doesn't jump around
+      const inst = (done - lastB) / ((now - lastT) / 1000);
+      speed = speed ? speed * 0.7 + inst * 0.3 : inst; lastT = now; lastB = done;
+    }
+    const k = ends.findIndex(x => x > done), cur = k < 0 ? items.length : k + 1;
+    const pct = Math.floor(frac * 100);
+    $('barFill').style.width = pct + '%';
+    document.title = pct + '% · Drop box';
+    const eta = frac >= 1 ? 'Finishing up…' : speed ? '≈ ' + dur((totalBytes - done) / speed) + ' left' : 'Estimating time…';
+    $('stats').innerHTML = `<b>${pct}%</b> · ${fmt(Math.round(done))} of ${fmt(totalBytes)}${speed ? ' · ' + fmt(Math.round(speed)) + '/s' : ''} · ${eta}<span class="cur">File ${cur} of ${items.length}: ${esc(items[cur - 1].path)}</span>`;
+  };
   xhr.onload = () => {
-    $('bar').classList.remove('on');
+    setUploading(false);
     let r = {}; try { r = JSON.parse(xhr.responseText); } catch {}
     if (xhr.status === 200) {
-      toast(`Uploaded ${plural(r.saved, 'file')}` + (r.skipped?.length ? `, skipped ${r.skipped.length} with invalid paths` : ''));
+      toast(`Uploaded ${plural(r.saved, 'file')} in ${dur((performance.now() - t0) / 1000)}` + (r.skipped?.length ? `, skipped ${r.skipped.length} with invalid paths` : ''));
       staged.clear(); renderStaged(); loadTree();
-    } else { toast(r.error || 'Upload failed. Try again.'); $('upload').disabled = false; }
+    } else toast(r.error || 'Upload failed. Try again.');
   };
-  xhr.onerror = () => { $('bar').classList.remove('on'); $('upload').disabled = false; toast('Connection lost. Try again.'); };
+  xhr.onerror = () => { setUploading(false); toast('Connection lost. Try again.'); };
+  xhr.onabort = () => { setUploading(false); toast('Upload cancelled. Your files are still listed.'); };
   xhr.open('POST', '/api/upload'); xhr.send(fd);
 };
 
