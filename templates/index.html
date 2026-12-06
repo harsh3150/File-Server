@@ -211,6 +211,12 @@
   .ficon{color:var(--c,var(--dim))}
   .ficon b{color:var(--c,var(--accent))}
 
+  /* Preview: previous / next */
+  .nv{border:0;background:none;color:var(--dim);border-radius:8px;padding:6px;line-height:0}
+  .nv:hover:not(:disabled){color:var(--accent);background:var(--accent-soft)}
+  .nv:disabled{opacity:.35;cursor:default}
+  .vcount{color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+
   /* Hover popup (desktop only) */
   .hp{position:fixed;z-index:50;max-width:min(320px,calc(100vw - 16px));padding:10px 12px;border-radius:12px;background:var(--panel);color:var(--ink);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.28);pointer-events:none;font-size:13px;line-height:1.4}
   .hp-img{display:block;width:240px;max-width:100%;height:180px;object-fit:contain;background:var(--bg);border-radius:8px;margin-bottom:8px}
@@ -293,7 +299,10 @@
 </dialog>
 
 <dialog id="viewer">
-  <div class="dlg-h"><h2 id="vTitle"></h2><a class="btn" id="vDl" href="#">Download</a><button class="x" data-close aria-label="Close preview"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div class="dlg-h">
+    <button class="nv" id="vPrev" aria-label="Previous file" title="Previous (←)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg></button>
+    <button class="nv" id="vNext" aria-label="Next file" title="Next (→)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
+    <h2 id="vTitle"></h2><span class="vcount" id="vCount"></span><a class="btn" id="vDl" href="#">Download</a><button class="x" data-close aria-label="Close preview"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
   <div class="dlg-b view-b" id="vBody"></div>
 </dialog>
 
@@ -733,7 +742,27 @@ async function showArchive(encPath, body){
   } catch (err) { box.textContent = err.message || 'Could not read this archive.'; }
 }
 
-async function openView(p, size){
+let navList = [], navIdx = -1;
+function flatFiles(nodes, base, out){
+  for (const n of nodes) { const p = base + n.name; if (n.type === 'dir') flatFiles(n.children, p + '/', out); else out.push({path: p, size: n.size}); }
+  return out;
+}
+function navFiles(p){ // the files you can step through from the one just opened
+  if (viewMode === 'grid') return gridItems().filter(n => n.type === 'file').map(n => ({path: n.path, size: n.size})); // what the grid shows
+  if (q) return flatFiles(filt(treeData), '', []); // search results
+  const i = p.lastIndexOf('/'), parent = i > -1 ? findNode(p.slice(0, i)) : null; // otherwise the files in the same folder
+  const sib = i > -1 ? (parent ? parent.children : []) : treeData;
+  return flatFiles(sib.filter(n => n.type === 'file'), i > -1 ? p.slice(0, i + 1) : '', []);
+}
+function navStep(d){ const f = navList[navIdx + d]; if (f) openView(f.path, f.size, true); }
+
+async function openView(p, size, keep){
+  if (!keep) navList = navFiles(p);
+  navIdx = navList.findIndex(f => f.path === p);
+  $('vPrev').hidden = $('vNext').hidden = navList.length < 2;
+  $('vPrev').disabled = navIdx <= 0;
+  $('vNext').disabled = navIdx < 0 || navIdx >= navList.length - 1;
+  $('vCount').textContent = navIdx >= 0 && navList.length > 1 ? `${navIdx + 1} / ${navList.length}` : '';
   const enc = p.split('/').map(encodeURIComponent).join('/');
   const url = '/view/' + enc, body = $('vBody');
   $('vTitle').textContent = '/' + p; $('vDl').href = '/download/' + enc;
@@ -774,6 +803,13 @@ $('tree').addEventListener('keydown', e => {
   const v = e.target.closest('[data-view]'), o = e.target.closest('[data-open]');
   if (v && e.target === v) openView(v.dataset.view, +v.dataset.size);
   else if (o && e.target === o) { gridPath = o.dataset.open; render(); }
+});
+$('vPrev').onclick = () => navStep(-1);
+$('vNext').onclick = () => navStep(1);
+$('viewer').addEventListener('keydown', e => {
+  if (/^(VIDEO|AUDIO|INPUT|TEXTAREA)$/.test(e.target.tagName)) return; // let media controls use the arrow keys
+  if (e.key === 'ArrowLeft') { e.preventDefault(); navStep(-1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); navStep(1); }
 });
 $('viewer').addEventListener('close', () => { $('vBody').innerHTML = ''; });
 document.addEventListener('click', e => {
